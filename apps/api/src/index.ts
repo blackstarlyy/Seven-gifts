@@ -1065,5 +1065,52 @@ app.get("/profile", async (req, reply) => {
   };
 });
 
+
+// ---------- FREE24 daily bonus ----------
+const BONUS_TABLE: [number, number][] = [
+  [0.1, 40], [0.2, 25], [0.3, 15], [0.5, 10], [1, 6], [2, 3], [5, 1],
+];
+app.get("/bonus/status", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const u = await pool.query("SELECT last_bonus_at, bonus_streak FROM users WHERE id=$1", [payload.sub]);
+  const last = u.rows[0].last_bonus_at ? new Date(u.rows[0].last_bonus_at).getTime() : 0;
+  const nextAt = last + 24 * 3600 * 1000;
+  return { available: Date.now() >= nextAt, next_at: nextAt, streak: u.rows[0].bonus_streak };
+});
+
+app.post("/bonus/claim", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const u = await client.query(
+      "SELECT last_bonus_at, bonus_streak FROM users WHERE id=$1 FOR UPDATE", [payload.sub]);
+    const last = u.rows[0].last_bonus_at ? new Date(u.rows[0].last_bonus_at).getTime() : 0;
+    if (Date.now() < last + 24 * 3600 * 1000) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "BONUS_NOT_READY", next_at: last + 24 * 3600 * 1000 } });
+    }
+    const streak = (last && Date.now() < last + 48 * 3600 * 1000)
+      ? u.rows[0].bonus_streak + 1 : 1;
+    let roll = crypto.randomInt(0, 100), base = 0.1;
+    for (const [amt, w] of BONUS_TABLE) { if (roll < w) { base = amt; break; } roll -= w; }
+    const mult = 1 + 0.1 * Math.min(streak - 1, 10);
+    const rewardNano = BigInt(Math.round(base * mult * 1e9));
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [rewardNano.toString(), payload.sub]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type) VALUES ($1,'GRAM',$2,'daily_bonus')",
+      [payload.sub, rewardNano.toString()]);
+    await client.query(
+      "UPDATE users SET last_bonus_at=now(), bonus_streak=$1 WHERE id=$2", [streak, payload.sub]);
+    await client.query("COMMIT");
+    return { reward_nano: rewardNano.toString(), base, streak, balance_nano: upd.rows[0].balance_nano };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

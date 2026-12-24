@@ -49,6 +49,8 @@ export default function App() {
   const [pvMsg, setPvMsg] = useState("");
   const [lb, setLb] = useState<any>(null);
   const [prof, setProf] = useState<any>(null);
+  const [bonus, setBonus] = useState<any>(null);
+  const [bonusMsg, setBonusMsg] = useState("");
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function rkState(){
     const r=await fetch(API+"/games/rocket/state",{headers:{Authorization:"Bearer "+token()}});
@@ -123,6 +125,21 @@ export default function App() {
     const r=await fetch(API+"/profile",{headers:{Authorization:"Bearer "+token()}});
     if(r.ok) setProf(await r.json());
     setView("profile");
+  }
+  async function loadBonus(){
+    const r=await fetch(API+"/bonus/status",{headers:{Authorization:"Bearer "+token()}});
+    if(r.ok) setBonus(await r.json());
+  }
+  useEffect(()=>{ if(phase==="ready") loadBonus(); },[phase,view]);
+  async function claimBonus(){
+    setBusy(true);
+    const r=await fetch(API+"/bonus/claim",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},body:"{}"});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ setBonusMsg("Error: "+(d?.error?.code??"FAILED")); loadBonus(); return; }
+    setBonusMsg("🎉 +"+(Number(d.reward_nano)/1e9).toFixed(2)+" GRAM! Streak: "+d.streak+" 🔥");
+    setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+    loadBonus();
   }
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -697,6 +714,14 @@ export default function App() {
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <button className="mode" style={{width:"100%",marginBottom:10,aspectRatio:"auto",padding:"14px 0"}} onClick={loadLb}>🏆 Leaderboard</button>
+      <button className="mode" style={{width:"100%",marginBottom:10,aspectRatio:"auto",padding:"14px 0",
+        ...(bonus?.available?{outline:"2px solid #ffd54a"}:{opacity:.75})}}
+        disabled={busy||!bonus?.available} onClick={claimBonus}>
+        {bonusMsg || (bonus?.available
+          ? "🎁 FREE24 — Claim your daily bonus!"+(bonus.streak>0?" (streak "+bonus.streak+" 🔥)":"")
+          : bonus ? "🎁 FREE24 — next at "+new Date(bonus.next_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})
+          : "🎁 FREE24")}
+      </button>
       <section className="grid">
         {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); if(m==="Crafts") loadCrafts(); if(m==="Rocket"){ setRkMsg(""); setView("rocket"); } if(m==="PvP"){ setPvMsg(""); setView("pvp"); } }}><span className="seven">7</span>{m}</button>)}
       </section>
