@@ -126,11 +126,11 @@ async function processWithdraws() {
 
 async function syncNames() {
   try {
-    const names = await (await fetch("https://api.changes.tg/gifts")).json();
+    const names = await (await fetch("https://api.changes.tg/gifts",{signal:AbortSignal.timeout(10000)})).json();
     let n = 0;
     for (const name of names) {
       try {
-        const d = await (await fetch("https://api.changes.tg/gift/" + encodeURIComponent(name))).json();
+        const d = await (await fetch("https://api.changes.tg/gift/" + encodeURIComponent(name),{signal:AbortSignal.timeout(5000)})).json();
         if (d.gift?.id) {
           const r = await db.query(
             "update gifts set name=$1 where tg_gift_id=$2 and name like '%Gift % Stars'",
@@ -195,10 +195,10 @@ for (const [slug, dbSlug] of [["BDayCandle-1","bday-candle"],["EternalCandle-1",
     }
   } catch(e){ console.log("SEED_IMG_ERR", dbSlug, e.message); }
 }
-await syncCatalog();
-await syncNames();
-setInterval(syncCatalog, 6 * 3600 * 1000);
-await scanDeposits();
 setInterval(scanDeposits, 30000);
 setInterval(processWithdraws, 15000);
+scanDeposits().catch(e=>console.log("SCAN_ERROR",e.message));
+const syncAll=()=>syncCatalog().then(()=>syncNames()).catch(e=>console.log("SYNC_ERROR",e.message));
+syncAll();
+setInterval(syncAll, 6 * 3600 * 1000);
 console.log("Vault ready. Scanning deposits every 30s.");
