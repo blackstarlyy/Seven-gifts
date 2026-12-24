@@ -11,12 +11,13 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [tonInfo, setTonInfo] = useState<any>(null);
+  const [ref, setRef] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -41,6 +42,10 @@ export default function App() {
     setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
     setInv(list=>list.filter(i=>i.id!==id));
     alert("Sold "+d.gift+" for "+(Number(d.sold_nano)/1e9)+" GRAM");
+  }
+  async function loadRef(){
+    const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json(); if(r.ok) setRef(d); setView("friends");
   }
   async function loadTon(){
     const r=await fetch(API+"/payments/ton/info",{headers:{Authorization:"Bearer "+token()}});
@@ -131,13 +136,31 @@ export default function App() {
         {inv.length===0 && <div className="hero">Inventory is empty</div>}
         {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button></div>)}
       </section>}
+      {view==="friends" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>Invite friends 👥</h2><p>Earn 10% of every top-up they make</p></div>
+        {ref && <div className="case">
+          <b>Your invite link</b>
+          <small style={{wordBreak:"break-all"}}>{ref.link}</small>
+          <button onClick={()=>navigator.clipboard?.writeText(ref.link)}>Copy link</button>
+          <button onClick={()=>{
+            const tg=(window as any).Telegram?.WebApp;
+            tg?.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(ref.link)+"&text="+encodeURIComponent("🎰 Play Seven Gifts with me!"));
+          }}>Share</button>
+          <span>Friends: {ref.count} · Earned: {Number(ref.earned_nano)/1e9} GRAM</span>
+        </div>}
+        {ref?.friends?.map((f:any,i:number)=><div key={i} className="case">
+          <b>{f.first_name}{f.username?" @"+f.username:""}</b><small>Level {f.level}</small>
+        </div>)}
+        {ref && ref.count===0 && <div className="hero">No friends yet. Share your link!</div>}
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
         {MODES.map(m => <button key={m} className="mode" onClick={()=>m==="Boxes"&&loadCases()}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
-      <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button>Friends</button><button>Profile</button></nav>
+      <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>
     </div>
   );
 }

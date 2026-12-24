@@ -245,6 +245,7 @@ app.post("/internal/stars/paid", async (req, reply) => {
       "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'stars_deposit','payment',$3)",
       [pay.user_id, pay.amount_nano, String(paymentId)]
     );
+    await creditReferrer(client, pay.user_id, pay.amount_nano);
     await client.query("COMMIT");
     return { ok: true };
   } catch (e) { await client.query("ROLLBACK"); throw e; }
@@ -286,6 +287,7 @@ app.post("/internal/ton/paid", async (req, reply) => {
       "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'ton_deposit','payment',$3)",
       [userId, String(amount_nano), String(ins.rows[0].id)]
     );
+    await creditReferrer(client, userId, amount_nano);
     await client.query("COMMIT");
     return { ok: true, user_id: userId };
   } catch (e) { await client.query("ROLLBACK"); throw e; }
@@ -323,6 +325,44 @@ app.post("/inventory/:id/sell", async (req, reply) => {
     return { ok: true, gift: item.name, sold_nano: String(item.floor_price_nano), balance_nano: String(w.rows[0].balance_nano) };
   } catch (e) { await client.query("ROLLBACK"); throw e; }
   finally { client.release(); }
+});
+
+
+async function creditReferrer(client: any, userId: number, amountNano: any) {
+  const r = await client.query("SELECT referrer_id FROM users WHERE id=$1", [userId]);
+  const refId = r.rows[0]?.referrer_id;
+  if (!refId) return;
+  const bonus = (BigInt(amountNano) * 10n) / 100n;
+  if (bonus <= 0n) return;
+  await client.query(
+    "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM'",
+    [bonus.toString(), refId]
+  );
+  await client.query(
+    "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'referral_bonus','user',$3)",
+    [refId, bonus.toString(), String(userId)]
+  );
+}
+
+app.get("/referrals", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const me = await pool.query("SELECT ref_code FROM users WHERE id=$1", [payload.sub]);
+  const friends = await pool.query(
+    "SELECT first_name, username, level, created_at FROM users WHERE referrer_id=$1 ORDER BY created_at DESC LIMIT 50",
+    [payload.sub]
+  );
+  const earned = await pool.query(
+    "SELECT COALESCE(SUM(amount_nano),0) AS total FROM ledger WHERE user_id=$1 AND type='referral_bonus'",
+    [payload.sub]
+  );
+  return {
+    link: "https://t.me/SevenGifts_app?startapp=" + me.rows[0].ref_code,
+    code: me.rows[0].ref_code,
+    count: friends.rows.length,
+    earned_nano: String(earned.rows[0].total),
+    friends: friends.rows
+  };
 });
 
 const port = Number(process.env.PORT ?? 3001);
