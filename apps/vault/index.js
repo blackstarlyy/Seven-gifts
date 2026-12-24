@@ -125,7 +125,7 @@ async function syncCatalog() {
       const imgPath = "/gifts-img/" + g.id.toString() + ".jpg";
       if (!fs.existsSync(imgPath)) {
         try {
-          const buf = await client.downloadMedia(g.sticker, { thumb: 1 });
+          const buf = await client.downloadMedia(g.sticker, { thumb: "m" });
           if (buf) fs.writeFileSync(imgPath, buf);
         } catch (e) { /* thumb yoksa gec */ }
       }
@@ -145,7 +145,7 @@ for (const [slug, dbSlug] of [["BDayCandle-1","bday-candle"],["EternalCandle-1",
   try {
     const r = await client.invoke(new Api.payments.GetUniqueStarGift({ slug }));
     const model = r.gift.attributes.find(a => a.className === "StarGiftAttributeModel");
-    const buf = await client.downloadMedia(model.document, { thumb: 1 });
+    const buf = await client.downloadMedia(model.document, { thumb: "m" });
     if (buf) {
       fs.writeFileSync("/gifts-img/" + dbSlug + ".jpg", buf);
       await db.query("update gifts set image_url=$1 where slug=$2", ["/gifts/" + dbSlug + ".jpg", dbSlug]);
