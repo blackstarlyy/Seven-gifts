@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -25,6 +25,24 @@ export default function App() {
     if(!r.ok){ setResult({error:d?.error?.code??"ERROR"}); return; }
     setResult(d);
     setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+  }
+
+  async function refreshMe(){
+    const r=await fetch(API+"/me",{headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json(); if(r.ok){ setUser(d.user); setWallets(d.wallets); }
+  }
+  async function buyStars(stars:number){
+    setBusy(true); setResult(null);
+    const r=await fetch(API+"/payments/stars/invoice",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify({stars})});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ setResult({error:d?.error?.code??"INVOICE_FAILED"}); return; }
+    const tg=(window as any).Telegram?.WebApp;
+    tg.openInvoice(d.invoice_url, async (status:string)=>{
+      if(status==="paid"){ setResult({paid:d.gram}); await refreshMe(); }
+      else if(status!=="cancelled"){ setResult({error:status}); }
+    });
   }
 
   useEffect(() => {
@@ -64,7 +82,7 @@ export default function App() {
           {user?.avatar_url ? <img src={user.avatar_url}/> : <div className="ava">7</div>}
           <div><b>{user?.first_name}</b><small>Level {user?.level}</small></div>
         </div>
-        <div className="balance">◆ {balance} <button>+</button></div>
+        <div className="balance">◆ {balance} <button onClick={()=>{setResult(null);setView("topup");}}>+</button></div>
       </header>
       {view==="boxes" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
@@ -73,6 +91,16 @@ export default function App() {
           <b>{c.name}</b><span>{Number(c.price_nano)/1e9} GRAM</span>
           <small>{c.items.map((i:any)=>i.name).join(" · ")}</small>
           <button disabled={busy} onClick={()=>openCase(c.slug)}>{busy?"Opening...":"Open"}</button>
+        </div>)}
+      </section>}
+      {view==="topup" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>Top up with Stars ⭐</h2><p>50 Stars = 1 GRAM</p></div>
+        {result?.error && <div className="hero">Error: {result.error}</div>}
+        {result?.paid && <div className="hero">✅ +{result.paid} GRAM added!</div>}
+        {[50,250,500,1000].map(st=><div key={st} className="case">
+          <b>⭐ {st} Stars</b><span>{st/50} GRAM</span>
+          <button disabled={busy} onClick={()=>buyStars(st)}>{busy?"...":"Buy"}</button>
         </div>)}
       </section>}
       {view==="inventory" && <section>

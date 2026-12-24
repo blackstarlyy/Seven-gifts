@@ -191,5 +191,65 @@ app.post("/cases/:slug/open", async (req, reply) => {
   } finally { client.release(); }
 });
 
+
+const STARS_PER_GRAM = 50;
+
+app.post("/payments/stars/invoice", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const stars = Math.floor(Number((req.body as any)?.stars ?? 0));
+  if (!stars || stars < 1 || stars > 100000) return reply.code(400).send({ error: { code: "BAD_AMOUNT" } });
+  const nano = BigInt(Math.floor(stars * 1e9 / STARS_PER_GRAM));
+  const pay = await pool.query(
+    "INSERT INTO payments (user_id,method,amount_stars,amount_nano) VALUES ($1,'stars',$2,$3) RETURNING id",
+    [payload.sub, stars, nano.toString()]
+  );
+  const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/createInvoiceLink`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "Seven Gifts balance",
+      description: `${stars} Stars = ${Number(nano)/1e9} GRAM`,
+      payload: `pay:${pay.rows[0].id}`,
+      currency: "XTR",
+      prices: [{ label: "Balance", amount: stars }]
+    })
+  });
+  const data: any = await r.json();
+  if (!data.ok) return reply.code(502).send({ error: { code: "INVOICE_FAILED", detail: data.description } });
+  return { invoice_url: data.result, payment_id: pay.rows[0].id, gram: Number(nano)/1e9 };
+});
+
+app.post("/internal/stars/paid", async (req, reply) => {
+  if (req.headers["x-internal-secret"] !== process.env.INTERNAL_SECRET)
+    return reply.code(403).send({ error: { code: "FORBIDDEN" } });
+  const { payload, charge_id, total_amount } = req.body as any;
+  const paymentId = Number(String(payload ?? "").split(":")[1]);
+  if (!paymentId || !charge_id) return reply.code(400).send({ error: { code: "BAD_PAYLOAD" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const res = await client.query("SELECT * FROM payments WHERE id=$1 FOR UPDATE", [paymentId]);
+    const pay = res.rows[0];
+    if (!pay) { await client.query("ROLLBACK"); return reply.code(404).send({ error: { code: "PAYMENT_NOT_FOUND" } }); }
+    if (pay.status === "paid") { await client.query("COMMIT"); return { ok: true, already: true }; }
+    if (pay.amount_stars !== total_amount) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "AMOUNT_MISMATCH" } }); }
+    await client.query(
+      "UPDATE payments SET status='paid', provider_charge_id=$1, paid_at=now() WHERE id=$2",
+      [charge_id, paymentId]
+    );
+    await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM'",
+      [pay.amount_nano, pay.user_id]
+    );
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'stars_deposit','payment',$3)",
+      [pay.user_id, pay.amount_nano, String(paymentId)]
+    );
+    await client.query("COMMIT");
+    return { ok: true };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

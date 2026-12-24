@@ -39,6 +39,27 @@ async function handle(msg) {
   }
 }
 
+
+async function onPaid(msg) {
+  const sp = msg.successful_payment;
+  const r = await fetch(process.env.API_URL + "/internal/stars/paid", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-internal-secret": process.env.INTERNAL_SECRET },
+    body: JSON.stringify({
+      payload: sp.invoice_payload,
+      charge_id: sp.telegram_payment_charge_id,
+      total_amount: sp.total_amount
+    })
+  });
+  const data = await r.json();
+  console.log("payment", sp.invoice_payload, data);
+  await call("sendMessage", {
+    chat_id: msg.chat.id,
+    text: data.ok ? "✅ Balance topped up! Open Seven Gifts 🎰" : "⚠️ Payment received, balance will update shortly. Contact support if it does not.",
+    reply_markup: startKeyboard()
+  });
+}
+
 console.log("Seven Gifts bot started");
 while (true) {
   try {
@@ -46,7 +67,14 @@ while (true) {
     const data = await r.json();
     for (const u of data.result ?? []) {
       offset = u.update_id + 1;
-      if (u.message) await handle(u.message);
+      
+      if (u.pre_checkout_query) {
+        await call("answerPreCheckoutQuery", { pre_checkout_query_id: u.pre_checkout_query.id, ok: true });
+      } else if (u.message?.successful_payment) {
+        await onPaid(u.message);
+      } else if (u.message) {
+        await handle(u.message);
+      }
     }
   } catch (e) {
     console.error(e);
