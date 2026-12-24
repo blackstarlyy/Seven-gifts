@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts"|"rocket">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -41,7 +41,39 @@ export default function App() {
   const [upSrc, setUpSrc] = useState<any>(null);
   const [upTgt, setUpTgt] = useState<any>(null);
   const [upRes, setUpRes] = useState<any>(null);
+  const [rk, setRk] = useState<any>(null);
+  const [rkBet, setRkBet] = useState(1);
+  const [rkMsg, setRkMsg] = useState("");
   const token = () => localStorage.getItem("sg_token") ?? "";
+  async function rkState(){
+    const r=await fetch(API+"/games/rocket/state",{headers:{Authorization:"Bearer "+token()}});
+    if(r.ok) setRk(await r.json());
+  }
+  useEffect(()=>{
+    if(view!=="rocket") return;
+    rkState();
+    const t=setInterval(rkState,150);
+    return ()=>clearInterval(t);
+  },[view]);
+  async function rkPlaceBet(){
+    setBusy(true); setRkMsg("");
+    const r=await fetch(API+"/games/rocket/bet",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify({bet:rkBet})});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ setRkMsg("Error: "+(d?.error?.code??"BET_FAILED")); return; }
+    setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+    rkState();
+  }
+  async function rkCashout(){
+    const r=await fetch(API+"/games/rocket/cashout",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},body:"{}"});
+    const d=await r.json();
+    if(!r.ok){ setRkMsg("Error: "+(d?.error?.code??"TOO_LATE")); return; }
+    setRkMsg("🎉 Cashed out "+(Number(d.payout_nano)/1e9).toFixed(2)+" GRAM ("+d.mult.toFixed(2)+"x)");
+    setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+    rkState();
+  }
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
   async function openCase(slug:string){ setBusy(true); setResult(null);
@@ -494,10 +526,57 @@ export default function App() {
             {busy?"Crafting...":crSel.length<2?"Add at least 2 gifts to start":"Craft!"}</button>
         </div>
       </section>}
+      {view==="rocket" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero" style={{position:"relative",overflow:"hidden",minHeight:190}}>
+          <h2>🚀 Rocket</h2>
+          <div style={{fontSize:44,fontWeight:900,
+            color:rk?.phase==="crashed"?"#ff5252":rk?.phase==="flying"?"#69f0ae":"#fff"}}>
+            {rk ? rk.multiplier.toFixed(2)+"x" : "..."}
+          </div>
+          <p>{!rk ? "Loading..." :
+              rk.phase==="waiting" ? "Next launch in "+(rk.ms_left/1000).toFixed(1)+"s — place your bet!" :
+              rk.phase==="flying" ? "Flying... cash out before it crashes!" :
+              "💥 Crashed at "+(rk.crash_point??rk.multiplier).toFixed(2)+"x"}</p>
+          <div style={{position:"absolute",fontSize:40,transition:"all .15s linear",
+            left:(8+Math.min(78,Math.log(Math.max(1,rk?.multiplier??1))*28))+"%",
+            bottom:(12+Math.min(120,Math.log(Math.max(1,rk?.multiplier??1))*55))+"px",
+            transform:"rotate(45deg)"}}>
+            {rk?.phase==="crashed"?"💥":"🚀"}
+          </div>
+          {rkMsg && <p>{rkMsg}</p>}
+        </div>
+        {rk?.history?.length>0 && <div style={{display:"flex",gap:6,overflowX:"auto",padding:"4px 0"}}>
+          {rk.history.map((h:number,i:number)=><span key={i} style={{padding:"4px 10px",borderRadius:99,
+            fontWeight:800,fontSize:13,whiteSpace:"nowrap",
+            background:h>=2?"#7b2ff7":h>=1.5?"#2e2a5e":"#3a2030",
+            color:h>=1.5?"#fff":"#ff8a80"}}>{h.toFixed(2)}x</span>)}
+        </div>}
+        <div className="case"><b>Bet: {rkBet} GRAM</b>
+          <div>{[0.1,0.5,1,5,10,25].map(b=>
+            <button key={b} onClick={()=>setRkBet(b)} style={rkBet===b?{outline:"2px solid #fff"}:{}}>{b}</button>)}
+          </div>
+          {rk?.phase==="flying" && rk?.my_bet && rk.my_bet.cashout_mult===null
+            ? <button onClick={rkCashout} style={{background:"#00c853",fontSize:18}}>
+                Cash out {(rkBet*rk.multiplier).toFixed(2)} GRAM</button>
+            : <button disabled={busy||rk?.phase!=="waiting"||!!rk?.my_bet} onClick={rkPlaceBet}>
+                {rk?.my_bet ? "Bet placed ✓" : rk?.phase==="waiting" ? "Place bet" : "Wait for next round"}</button>}
+        </div>
+        <div className="case"><b>Players ({rk?.players?.length??0})</b>
+          {(!rk || rk.players.length===0) && <small>No bets yet this round</small>}
+          {rk?.players?.map((p:any,i:number)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"4px 0"}}>
+            <span>{p.name}</span>
+            <span>{Number(p.bet_nano)/1e9} GRAM</span>
+            <b style={{color:p.cashout_mult?"#69f0ae":rk.phase==="crashed"?"#ff5252":"#aaa"}}>
+              {p.cashout_mult ? p.cashout_mult.toFixed(2)+"x · +"+(Number(p.payout_nano)/1e9).toFixed(2)
+                               : rk.phase==="crashed" ? "💥 lost" : "…"}</b>
+          </div>)}
+        </div>
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); if(m==="Crafts") loadCrafts(); }}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); if(m==="Crafts") loadCrafts(); if(m==="Rocket"){ setRkMsg(""); setView("rocket"); } }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>

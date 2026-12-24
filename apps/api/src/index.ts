@@ -763,5 +763,139 @@ app.post("/games/crafts", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+// ---------- Rocket (crash) ----------
+type RocketBet = { userId: number; name: string; betNano: bigint; roundRowId: string;
+                   cashoutMult: number | null; payoutNano: bigint };
+const rocket = {
+  id: 0, phase: "waiting" as "waiting" | "flying" | "crashed",
+  phaseEndsAt: Date.now() + 6000, flightStartedAt: 0,
+  crashPoint: 1, bets: new Map<number, RocketBet>(),
+  history: [] as number[],
+};
+function rocketCrashPoint(): number {
+  const u = crypto.randomInt(0, 10000) / 10000;
+  if (u < 0.03) return 1.0;                       // %3 aninda patlama
+  return Math.min(100, Math.floor((0.97 / (1 - u)) * 100) / 100);
+}
+function rocketMult(): number {
+  if (rocket.phase !== "flying") return rocket.phase === "crashed" ? rocket.crashPoint : 1;
+  const t = (Date.now() - rocket.flightStartedAt) / 1000;
+  return Math.exp(0.12 * t);
+}
+async function rocketTick() {
+  const now = Date.now();
+  if (rocket.phase === "waiting" && now >= rocket.phaseEndsAt) {
+    rocket.phase = "flying";
+    rocket.flightStartedAt = now;
+    rocket.crashPoint = rocketCrashPoint();
+  } else if (rocket.phase === "flying" && rocketMult() >= rocket.crashPoint) {
+    rocket.phase = "crashed";
+    rocket.phaseEndsAt = now + 3500;
+    rocket.history.unshift(rocket.crashPoint);
+    rocket.history = rocket.history.slice(0, 15);
+    for (const b of rocket.bets.values())
+      if (b.cashoutMult === null)
+        await pool.query("UPDATE game_rounds SET status='finished', payout_nano=0 WHERE id=$1", [b.roundRowId]);
+  } else if (rocket.phase === "crashed" && now >= rocket.phaseEndsAt) {
+    rocket.id++;
+    rocket.phase = "waiting";
+    rocket.phaseEndsAt = now + 6000;
+    rocket.bets.clear();
+  }
+}
+setInterval(() => { rocketTick().catch(() => {}); }, 100);
+
+app.get("/games/rocket/state", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const mine = rocket.bets.get(payload.sub);
+  return {
+    round_id: rocket.id, phase: rocket.phase,
+    multiplier: Math.floor(rocketMult() * 100) / 100,
+    crash_point: rocket.phase === "crashed" ? rocket.crashPoint : null,
+    ms_left: Math.max(0, rocket.phaseEndsAt - Date.now()),
+    history: rocket.history,
+    players: [...rocket.bets.values()].map(b => ({
+      name: b.name, bet_nano: b.betNano.toString(),
+      cashout_mult: b.cashoutMult,
+      payout_nano: b.payoutNano.toString(),
+    })),
+    my_bet: mine ? { bet_nano: mine.betNano.toString(), cashout_mult: mine.cashoutMult,
+                      payout_nano: mine.payoutNano.toString() } : null,
+  };
+});
+
+app.post("/games/rocket/bet", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  if (rocket.phase !== "waiting")
+    return reply.code(400).send({ error: { code: "ROUND_STARTED" } });
+  if (rocket.bets.has(payload.sub))
+    return reply.code(400).send({ error: { code: "ALREADY_BET" } });
+  const betGram = Number((req.body as any)?.bet ?? 0);
+  const betNano = BigInt(Math.round(betGram * 1e9));
+  if (betNano < 10000000n || betNano > 100000000000n)
+    return reply.code(400).send({ error: { code: "BAD_BET", min: 0.01, max: 100 } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const w = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]);
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [betNano.toString(), payload.sub]);
+    const round = await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,payout_nano,status,detail) VALUES ($1,'rocket',$2,0,'active',$3) RETURNING id",
+      [payload.sub, betNano.toString(), JSON.stringify({ rocket_round: rocket.id })]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'rocket_bet','round',$3)",
+      [payload.sub, (-betNano).toString(), String(round.rows[0].id)]);
+    const u = await client.query("SELECT first_name, username FROM users WHERE id=$1", [payload.sub]);
+    await client.query("COMMIT");
+    rocket.bets.set(payload.sub, {
+      userId: payload.sub,
+      name: u.rows[0].first_name || u.rows[0].username || "Player",
+      betNano, roundRowId: String(round.rows[0].id),
+      cashoutMult: null, payoutNano: 0n,
+    });
+    return { ok: true, balance_nano: upd.rows[0].balance_nano };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
+app.post("/games/rocket/cashout", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const bet = rocket.bets.get(payload.sub);
+  if (!bet || bet.cashoutMult !== null)
+    return reply.code(400).send({ error: { code: "NO_ACTIVE_BET" } });
+  if (rocket.phase !== "flying" || rocketMult() >= rocket.crashPoint)
+    return reply.code(400).send({ error: { code: "TOO_LATE" } });
+  const mult = Math.floor(rocketMult() * 100) / 100;
+  const payout = BigInt(Math.floor(Number(bet.betNano) * mult));
+  bet.cashoutMult = mult; bet.payoutNano = payout;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [payout.toString(), payload.sub]);
+    await client.query(
+      "UPDATE game_rounds SET status='finished', payout_nano=$1, detail=detail || $2 WHERE id=$3",
+      [payout.toString(), JSON.stringify({ cashout_mult: mult }), bet.roundRowId]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'rocket_win','round',$3)",
+      [payload.sub, payout.toString(), bet.roundRowId]);
+    await client.query("COMMIT");
+    return { mult, payout_nano: payout.toString(), balance_nano: upd.rows[0].balance_nano };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
