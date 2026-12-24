@@ -165,6 +165,16 @@ export default function App() {
     setInv(list=>list.filter(i=>i.id!==id));
     alert("Sold "+d.gift+" for "+(Number(d.sold_nano)/1e9)+" GRAM");
   }
+
+  async function withdrawItem(id:number){
+    if(!confirm("Withdraw this gift to your Telegram profile?")) return;
+    setBusy(true);
+    const r=await fetch(API+"/inventory/"+id+"/withdraw",{method:"POST",headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ alert("Error: "+(d?.error?.code??"WITHDRAW_FAILED")); return; }
+    setInv(list=>list.filter(i=>i.id!==id));
+    alert("Withdraw started! The gift will arrive on your profile shortly 🎁");
+  }
   async function playDice(pick:string){
     setBusy(true); setDiceRes(null);
     const r=await fetch(API+"/games/dice",{method:"POST",
@@ -374,8 +384,9 @@ export default function App() {
       </section>}
       {view==="inventory" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>Deposit gifts 🎁</h2><p>Send any gift to <b>@SevenGiftsVault</b> on Telegram. It appears here within a minute.</p></div>
         {inv.length===0 && <div className="hero">Inventory is empty</div>}
-        {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button></div>)}
+        {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button>{i.can_withdraw && <button disabled={busy} onClick={()=>withdrawItem(i.id)}>Withdraw to Telegram</button>}</div>)}
       </section>}
       {view==="friends" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>

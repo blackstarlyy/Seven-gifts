@@ -129,7 +129,7 @@ app.get("/inventory", async (req, reply) => {
   const payload = requireUser(req);
   if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
   const res = await pool.query(
-    `SELECT i.id,i.status,i.source,i.created_at,g.name,g.slug,g.image_url,g.floor_price_nano,g.rarity
+    `SELECT i.id,i.status,i.source,i.created_at,(EXISTS (SELECT 1 FROM vault_gifts v WHERE v.inventory_id=i.id AND v.status='credited')) AS can_withdraw,g.name,g.slug,g.image_url,g.floor_price_nano,g.rarity
      FROM inventory i JOIN gifts g ON g.id=i.gift_id
      WHERE i.user_id=$1 AND i.status='owned' ORDER BY i.created_at DESC`,
     [payload.sub]
@@ -327,6 +327,37 @@ app.post("/inventory/:id/sell", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+app.post("/inventory/:id/withdraw", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const invId = Number((req.params as any).id);
+  if (!invId) return reply.code(400).send({ error: { code: "BAD_ID" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(
+      `SELECT i.id, i.status, u.telegram_id FROM inventory i
+       JOIN users u ON u.id=i.user_id
+       WHERE i.id=$1 AND i.user_id=$2 FOR UPDATE OF i`,
+      [invId, payload.sub]
+    );
+    const item = r.rows[0];
+    if (!item) { await client.query("ROLLBACK"); return reply.code(404).send({ error: { code: "ITEM_NOT_FOUND" } }); }
+    if (item.status !== "owned") { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "NOT_OWNED" } }); }
+    const v = await client.query(
+      "SELECT id FROM vault_gifts WHERE inventory_id=$1 AND status='credited' LIMIT 1", [invId]);
+    if (!v.rows[0]) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "NO_VAULT_GIFT" } }); }
+    await client.query("UPDATE inventory SET status='withdrawing' WHERE id=$1", [invId]);
+    const job = await client.query(
+      `INSERT INTO withdraw_jobs (inventory_id, vault_gift_id, user_id, to_tg_id)
+       VALUES ($1,$2,$3,$4) RETURNING id`,
+      [invId, v.rows[0].id, payload.sub, item.telegram_id]);
+    await client.query("COMMIT");
+    return { ok: true, job_id: job.rows[0].id, status: "pending" };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
 
 async function creditReferrer(client: any, userId: number, amountNano: any) {
   const r = await client.query("SELECT referrer_id FROM users WHERE id=$1", [userId]);
