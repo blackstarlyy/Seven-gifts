@@ -915,8 +915,8 @@ app.get("/games/pvp/duels", async (req, reply) => {
      WHERE (d.creator_id=$1 OR d.opponent_id=$1) AND d.status='finished'
      ORDER BY d.finished_at DESC LIMIT 10`, [payload.sub]);
   return {
-    duels: open.rows.map(d => ({ ...d, mine: Number(d.creator_id) === payload.sub })),
-    history: mine.rows.map(d => ({ ...d, won: Number(d.winner_id) === payload.sub })),
+    duels: open.rows.map(d => ({ ...d, mine: Number(d.creator_id) === Number(payload.sub) })),
+    history: mine.rows.map(d => ({ ...d, won: Number(d.winner_id) === Number(payload.sub) })),
   };
 });
 
@@ -958,7 +958,7 @@ app.post("/games/pvp/:id/join", async (req, reply) => {
     await client.query("BEGIN");
     const d = await client.query("SELECT * FROM pvp_duels WHERE id=$1 FOR UPDATE", [(req.params as any).id]);
     const duel = d.rows[0];
-    if (!duel || duel.status !== "open" || Number(duel.creator_id) === payload.sub) {
+    if (!duel || duel.status !== "open" || Number(duel.creator_id) === Number(payload.sub)) {
       await client.query("ROLLBACK");
       return reply.code(400).send({ error: { code: "DUEL_NOT_OPEN" } });
     }
@@ -978,7 +978,7 @@ app.post("/games/pvp/:id/join", async (req, reply) => {
     const names = await client.query("SELECT id, first_name FROM users WHERE id IN ($1,$2)", [duel.creator_id, payload.sub]);
     const bal = await client.query("SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM'", [payload.sub]);
     await client.query("COMMIT");
-    return { won: winnerId === payload.sub, payout_nano: payout.toString(),
+    return { won: winnerId === Number(payload.sub), payout_nano: payout.toString(),
       winner_name: names.rows.find((n: any) => Number(n.id) === winnerId)?.first_name ?? "Player",
       balance_nano: bal.rows[0].balance_nano };
   } catch (e) { await client.query("ROLLBACK"); throw e; }
@@ -992,7 +992,7 @@ app.post("/games/pvp/:id/cancel", async (req, reply) => {
   try {
     await client.query("BEGIN");
     const d = await client.query("SELECT * FROM pvp_duels WHERE id=$1 FOR UPDATE", [(req.params as any).id]);
-    if (!d.rows[0] || d.rows[0].status !== "open" || Number(d.rows[0].creator_id) !== payload.sub) {
+    if (!d.rows[0] || d.rows[0].status !== "open" || Number(d.rows[0].creator_id) !== Number(payload.sub)) {
       await client.query("ROLLBACK");
       return reply.code(400).send({ error: { code: "CANNOT_CANCEL" } });
     }
