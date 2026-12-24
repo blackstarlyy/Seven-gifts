@@ -292,5 +292,38 @@ app.post("/internal/ton/paid", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+app.post("/inventory/:id/sell", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const invId = Number((req.params as any).id);
+  if (!invId) return reply.code(400).send({ error: { code: "BAD_ID" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(
+      `SELECT i.id, i.status, g.name, g.floor_price_nano
+       FROM inventory i JOIN gifts g ON g.id=i.gift_id
+       WHERE i.id=$1 AND i.user_id=$2 FOR UPDATE OF i`,
+      [invId, payload.sub]
+    );
+    const item = r.rows[0];
+    if (!item) { await client.query("ROLLBACK"); return reply.code(404).send({ error: { code: "ITEM_NOT_FOUND" } }); }
+    if (item.status !== "owned") { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "NOT_OWNED" } }); }
+    await client.query("UPDATE inventory SET status='sold' WHERE id=$1", [invId]);
+    const w = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [item.floor_price_nano, payload.sub]
+    );
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'gift_sale','inventory',$3)",
+      [payload.sub, item.floor_price_nano, String(invId)]
+    );
+    await client.query("COMMIT");
+    return { ok: true, gift: item.name, sold_nano: String(item.floor_price_nano), balance_nano: String(w.rows[0].balance_nano) };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

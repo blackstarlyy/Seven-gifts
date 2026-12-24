@@ -32,6 +32,16 @@ export default function App() {
     const r=await fetch(API+"/me",{headers:{Authorization:"Bearer "+token()}});
     const d=await r.json(); if(r.ok){ setUser(d.user); setWallets(d.wallets); }
   }
+  async function sellItem(id:number){
+    if(!confirm("Sell this gift?")) return;
+    setBusy(true);
+    const r=await fetch(API+"/inventory/"+id+"/sell",{method:"POST",headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ alert("Error: "+(d?.error?.code??"SELL_FAILED")); return; }
+    setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+    setInv(list=>list.filter(i=>i.id!==id));
+    alert("Sold "+d.gift+" for "+(Number(d.sold_nano)/1e9)+" GRAM");
+  }
   async function loadTon(){
     const r=await fetch(API+"/payments/ton/info",{headers:{Authorization:"Bearer "+token()}});
     const d=await r.json(); if(r.ok) setTonInfo(d);
@@ -119,7 +129,7 @@ export default function App() {
       {view==="inventory" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
         {inv.length===0 && <div className="hero">Inventory is empty</div>}
-        {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small></div>)}
+        {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button></div>)}
       </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
