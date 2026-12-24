@@ -567,5 +567,54 @@ app.post("/games/upgrade", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+const PLINKO_MULT: Record<string, number[]> = {
+  low:  [5.3, 2.0, 1.05, 0.95, 0.5, 0.95, 1.05, 2.0, 5.3],
+  med:  [12, 2.8, 1.2, 0.65, 0.4, 0.65, 1.2, 2.8, 12],
+  high: [27, 3.8, 1.4, 0.3, 0.2, 0.3, 1.4, 3.8, 27],
+};
+
+app.post("/games/plinko", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const betGram = Number((req.body as any)?.bet ?? 0);
+  const risk = String((req.body as any)?.risk ?? "med");
+  const betNano = BigInt(Math.round(betGram * 1e9));
+  if (betNano < 10000000n || betNano > 100000000000n)
+    return reply.code(400).send({ error: { code: "BAD_BET", min: 0.01, max: 100 } });
+  if (!PLINKO_MULT[risk]) return reply.code(400).send({ error: { code: "BAD_RISK" } });
+  const path: number[] = [];
+  for (let i = 0; i < 8; i++) path.push(crypto.randomInt(0, 2)); // 0 sol, 1 sag
+  const slot = path.reduce((a, b) => a + b, 0);
+  const mult = PLINKO_MULT[risk][slot];
+  const payout = BigInt(Math.floor(Number(betNano) * mult));
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const w = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]);
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1+$2, version=version+1 WHERE user_id=$3 AND currency='GRAM' RETURNING balance_nano",
+      [betNano.toString(), payout.toString(), payload.sub]);
+    const round = await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,payout_nano,detail) VALUES ($1,'plinko',$2,$3,$4) RETURNING id",
+      [payload.sub, betNano.toString(), payout.toString(), JSON.stringify({ risk, path, slot, mult })]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'plinko_bet','round',$3)",
+      [payload.sub, (-betNano).toString(), String(round.rows[0].id)]);
+    if (payout > 0n) await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'plinko_win','round',$3)",
+      [payload.sub, payout.toString(), String(round.rows[0].id)]);
+    await client.query("COMMIT");
+    return { path, slot, mult, payout_nano: payout.toString(),
+             balance_nano: upd.rows[0].balance_nano, multipliers: PLINKO_MULT[risk] };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -22,6 +22,10 @@ export default function App() {
   const [diceRes, setDiceRes] = useState<any>(null);
   const [mineCount, setMineCount] = useState(3);
   const [mines, setMines] = useState<any>(null);
+  const [plBet, setPlBet] = useState(1);
+  const [plRisk, setPlRisk] = useState("med");
+  const [plRes, setPlRes] = useState<any>(null);
+  const [plStep, setPlStep] = useState(-1);
   const [gifts, setGifts] = useState<any[]>([]);
   const [upSrc, setUpSrc] = useState<any>(null);
   const [upTgt, setUpTgt] = useState<any>(null);
@@ -108,6 +112,20 @@ export default function App() {
     setUpRes(d); setUpSrc(null);
     const a=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}});
     const di=await a.json(); setInv(di.inventory??[]);
+  }
+  async function dropPlinko(){
+    setBusy(true); setPlRes(null); setPlStep(-1);
+    const r=await fetch(API+"/games/plinko",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify({bet:plBet,risk:plRisk})});
+    const d=await r.json();
+    if(!r.ok){ setPlRes({error:d?.error?.code??"ERROR"}); setBusy(false); return; }
+    setPlRes(d);
+    let i=0; setPlStep(0);
+    const iv=setInterval(()=>{ i++; setPlStep(i);
+      if(i>=9){ clearInterval(iv); setBusy(false);
+        setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x)); }
+    },280);
   }
   async function loadRef(){
     const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
@@ -296,10 +314,42 @@ export default function App() {
           <button disabled={busy} onClick={doUpgrade}>{busy?"...":"Upgrade!"}</button>
         </div>}
       </section>}
+      {view==="plinko" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>🔻 Plinko</h2>
+          <p>{plRes?.error ? "Error: "+plRes.error :
+              plRes && plStep>=8 ? (plRes.mult>=1 ? "🎉 " : "💧 ")+plRes.mult+"x · +"+(Number(plRes.payout_nano)/1e9).toFixed(2)+" GRAM"
+              : "Drop the ball, land on a multiplier"}</p></div>
+        <div className="case" style={{position:"relative",paddingTop:34,overflow:"hidden"}}>
+          {plRes && plStep>=0 && <div style={{position:"absolute",fontSize:22,zIndex:2,
+            top:28+plStep*27+(plStep>=9?20:0), left:"calc(50% + "+(plRes.path.slice(0,plStep).reduce((a:number,b:number)=>a+(b?19:-19),0)-11)+"px)",
+            transition:"top .26s ease-in, left .26s ease-in-out"}}>⚪</div>}
+          {[1,2,3,4,5,6,7,8].map(row=><div key={row} style={{display:"flex",justifyContent:"center",gap:26,height:27}}>
+            {Array.from({length:row+1}).map((_,i)=><span key={i} style={{color:"#8b7fd4",fontSize:12}}>●</span>)}
+          </div>)}
+          <div style={{display:"flex",gap:4,marginTop:6}}>
+            {({low:[5.3,2,1.05,0.95,0.5,0.95,1.05,2,5.3],
+               med:[12,2.8,1.2,0.65,0.4,0.65,1.2,2.8,12],
+               high:[27,3.8,1.4,0.3,0.2,0.3,1.4,3.8,27]} as any)[plRisk]
+              .map((m:number,i:number)=><div key={i} style={{flex:1,textAlign:"center",fontSize:11,padding:"6px 0",borderRadius:8,
+                background: plRes && plStep>=8 && plRes.slot===i ? "#ffd54a" : m>=2 ? "#7b2ff7" : m>=1 ? "#2e7d5b" : "#3a3f6b",
+                color: plRes && plStep>=8 && plRes.slot===i ? "#111" : "#fff",fontWeight:700}}>{m}x</div>)}
+          </div>
+        </div>
+        <div className="case"><b>Bet: {plBet} GRAM</b>
+          <div>{[0.1,0.5,1,5,10,25].map(b=><button key={b} onClick={()=>setPlBet(b)}
+            style={plBet===b?{outline:"2px solid #fff"}:{}}>{b}</button>)}</div>
+        </div>
+        <div className="case"><b>Risk</b>
+          <div>{["low","med","high"].map(r=><button key={r} onClick={()=>setPlRisk(r)}
+            style={plRisk===r?{outline:"2px solid #fff"}:{}}>{r}</button>)}</div>
+          <button disabled={busy} onClick={dropPlinko}>{busy?"Dropping...":"Drop ball"}</button>
+        </div>
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); }}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>
