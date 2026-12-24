@@ -60,6 +60,35 @@ async function onPaid(msg) {
   });
 }
 
+
+const TON_ADDRESS = "UQDVmzwV5wdLhLsiaWJG0ouq01z5LzthQyXrTTEbcTUJ4yNZ";
+const seenTx = new Set();
+async function checkTon() {
+  try {
+    const r = await fetch("https://toncenter.com/api/v2/getTransactions?address=" + TON_ADDRESS + "&limit=20");
+    const data = await r.json();
+    if (!data.ok) return;
+    for (const tx of data.result) {
+      const msg = tx.in_msg;
+      if (!msg || !msg.value || msg.value === "0") continue;
+      const memo = (msg.message || "").trim();
+      if (!memo) continue;
+      const txId = tx.transaction_id.lt + ":" + tx.transaction_id.hash;
+      if (seenTx.has(txId)) continue;
+      seenTx.add(txId);
+      const res = await fetch(process.env.API_URL + "/internal/ton/paid", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-internal-secret": process.env.INTERNAL_SECRET },
+        body: JSON.stringify({ memo, amount_nano: msg.value, tx_id: txId })
+      });
+      const out = await res.json();
+      console.log("ton tx", txId, memo, msg.value, out);
+    }
+  } catch (e) { console.log("ton check error", e.message); }
+}
+setInterval(checkTon, 30000);
+checkTon();
+
 console.log("Seven Gifts bot started");
 while (true) {
   try {

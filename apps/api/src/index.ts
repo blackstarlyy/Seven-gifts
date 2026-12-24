@@ -251,5 +251,46 @@ app.post("/internal/stars/paid", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+const TON_ADDRESS = "UQDVmzwV5wdLhLsiaWJG0ouq01z5LzthQyXrTTEbcTUJ4yNZ";
+
+app.get("/payments/ton/info", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const r = await pool.query("SELECT ref_code FROM users WHERE id=$1", [payload.sub]);
+  return { address: TON_ADDRESS, memo: r.rows[0].ref_code, min_gram: 0.1 };
+});
+
+app.post("/internal/ton/paid", async (req, reply) => {
+  if (req.headers["x-internal-secret"] !== process.env.INTERNAL_SECRET)
+    return reply.code(403).send({ error: { code: "FORBIDDEN" } });
+  const { memo, amount_nano, tx_id } = req.body as any;
+  if (!memo || !amount_nano || !tx_id) return reply.code(400).send({ error: { code: "BAD_PAYLOAD" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const u = await client.query("SELECT id FROM users WHERE ref_code=$1", [memo]);
+    if (!u.rows[0]) { await client.query("ROLLBACK"); return { ok: false, reason: "unknown_memo" }; }
+    const userId = u.rows[0].id;
+    const ins = await client.query(
+      `INSERT INTO payments (user_id,method,amount_nano,status,provider_charge_id,paid_at)
+       VALUES ($1,'ton',$2,'paid',$3,now()) ON CONFLICT (provider_charge_id) DO NOTHING RETURNING id`,
+      [userId, String(amount_nano), String(tx_id)]
+    );
+    if (!ins.rows[0]) { await client.query("COMMIT"); return { ok: true, already: true }; }
+    await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM'",
+      [String(amount_nano), userId]
+    );
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'ton_deposit','payment',$3)",
+      [userId, String(amount_nano), String(ins.rows[0].id)]
+    );
+    await client.query("COMMIT");
+    return { ok: true, user_id: userId };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

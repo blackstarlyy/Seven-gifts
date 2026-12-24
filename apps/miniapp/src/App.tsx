@@ -16,6 +16,7 @@ export default function App() {
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [tonInfo, setTonInfo] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -30,6 +31,10 @@ export default function App() {
   async function refreshMe(){
     const r=await fetch(API+"/me",{headers:{Authorization:"Bearer "+token()}});
     const d=await r.json(); if(r.ok){ setUser(d.user); setWallets(d.wallets); }
+  }
+  async function loadTon(){
+    const r=await fetch(API+"/payments/ton/info",{headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json(); if(r.ok) setTonInfo(d);
   }
   async function buyStars(stars:number){
     setBusy(true); setResult(null);
@@ -82,7 +87,7 @@ export default function App() {
           {user?.avatar_url ? <img src={user.avatar_url}/> : <div className="ava">7</div>}
           <div><b>{user?.first_name}</b><small>Level {user?.level}</small></div>
         </div>
-        <div className="balance">◆ {balance} <button onClick={()=>{setResult(null);setView("topup");}}>+</button></div>
+        <div className="balance">◆ {balance} <button onClick={()=>{setResult(null);setView("topup");loadTon();}}>+</button></div>
       </header>
       {view==="boxes" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
@@ -98,6 +103,14 @@ export default function App() {
         <div className="hero"><h2>Top up with Stars ⭐</h2><p>50 Stars = 1 GRAM</p></div>
         {result?.error && <div className="hero">Error: {result.error}</div>}
         {result?.paid && <div className="hero">✅ +{result.paid} GRAM added!</div>}
+        {tonInfo && <div className="case">
+          <b>◆ Top up with GRAM</b>
+          <small style={{wordBreak:"break-all"}}>{tonInfo.address}</small>
+          <button onClick={()=>navigator.clipboard?.writeText(tonInfo.address)}>Copy address</button>
+          <small>Memo (required!): <b>{tonInfo.memo}</b></small>
+          <button onClick={()=>navigator.clipboard?.writeText(tonInfo.memo)}>Copy memo</button>
+          <small>Min {tonInfo.min_gram} GRAM · arrives in ~1 min</small>
+        </div>}
         {[50,250,500,1000].map(st=><div key={st} className="case">
           <b>⭐ {st} Stars</b><span>{st/50} GRAM</span>
           <button disabled={busy} onClick={()=>buyStars(st)}>{busy?"...":"Buy"}</button>
