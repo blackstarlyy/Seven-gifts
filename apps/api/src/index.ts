@@ -1143,5 +1143,87 @@ app.post("/bonus/claim", async (req, reply) => {
   finally { client.release(); }
 });
 
+// ---- Admin ----
+function requireAdmin(req: any, reply: any) {
+  const secret = process.env.ADMIN_SECRET ?? "";
+  if (!secret || req.headers["x-admin-secret"] !== secret) {
+    reply.code(401).send({ error: { code: "ADMIN_UNAUTHORIZED" } });
+    return false;
+  }
+  return true;
+}
+app.get("/admin/stats", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const q = async (sql: string) => (await pool.query(sql)).rows[0];
+  return {
+    users: (await q("SELECT count(*)::int c FROM users")).c,
+    inventory_owned: (await q("SELECT count(*)::int c FROM inventory WHERE status='owned'")).c,
+    vault_gifts: (await q("SELECT count(*)::int c FROM vault_gifts")).c,
+    withdraw_pending: (await q("SELECT count(*)::int c FROM withdraw_jobs WHERE status='pending'")).c,
+    withdraw_failed: (await q("SELECT count(*)::int c FROM withdraw_jobs WHERE status='failed'")).c,
+    total_balance_nano: (await q("SELECT coalesce(sum(balance_nano),0) s FROM wallets WHERE currency='GRAM'")).s,
+    ledger_24h: (await q("SELECT count(*)::int c FROM ledger WHERE created_at > now()-interval '24 hours'")).c,
+  };
+});
+app.get("/admin/gifts", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const r = await pool.query("SELECT id,slug,name,floor_price_nano,stars_price,is_unique,is_active,tg_gift_id FROM gifts ORDER BY floor_price_nano DESC, id");
+  return { gifts: r.rows };
+});
+app.post("/admin/gifts/:id/price", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const gram = Number((req.body as any)?.gram);
+  if (!(gram >= 0)) return reply.code(400).send({ error: { code: "BAD_PRICE" } });
+  const nano = BigInt(Math.round(gram * 1e9)).toString();
+  const r = await pool.query("UPDATE gifts SET floor_price_nano=$1 WHERE id=$2 RETURNING id,name,floor_price_nano", [nano, (req.params as any).id]);
+  return { ok: true, gift: r.rows[0] };
+});
+app.get("/admin/users", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const r = await pool.query(
+    `SELECT u.id,u.telegram_id,u.username,u.first_name,u.level,u.is_banned,w.balance_nano
+     FROM users u LEFT JOIN wallets w ON w.user_id=u.id AND w.currency='GRAM'
+     ORDER BY u.id DESC LIMIT 100`);
+  return { users: r.rows };
+});
+app.post("/admin/users/:id/balance", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const gram = Number((req.body as any)?.gram);
+  if (!gram) return reply.code(400).send({ error: { code: "BAD_AMOUNT" } });
+  const nano = BigInt(Math.round(gram * 1e9)).toString();
+  const uid = (req.params as any).id;
+  const w = await pool.query(
+    "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+    [nano, uid]);
+  if (!w.rows[0]) return reply.code(404).send({ error: { code: "NO_WALLET" } });
+  await pool.query("INSERT INTO ledger (user_id,currency,amount_nano,type) VALUES ($1,'GRAM',$2,'admin_adjust')", [uid, nano]);
+  return { ok: true, balance_nano: w.rows[0].balance_nano };
+});
+app.get("/admin/vault", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const r = await pool.query(
+    `SELECT v.id,v.saved_id,v.unique_slug,v.title,v.num,v.from_tg_id,v.status,v.created_at,u.username
+     FROM vault_gifts v LEFT JOIN users u ON u.id=v.user_id ORDER BY v.id DESC LIMIT 100`);
+  return { vault_gifts: r.rows };
+});
+app.get("/admin/withdraws", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const r = await pool.query(
+    `SELECT w.id,w.status,w.error,w.created_at,w.done_at,u.username,g.name AS gift
+     FROM withdraw_jobs w JOIN users u ON u.id=w.user_id
+     JOIN inventory i ON i.id=w.inventory_id JOIN gifts g ON g.id=i.gift_id
+     ORDER BY w.id DESC LIMIT 100`);
+  return { withdraws: r.rows };
+});
+app.post("/admin/withdraws/:id/retry", async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const r = await pool.query(
+    "UPDATE withdraw_jobs SET status='pending', error=NULL WHERE id=$1 AND status='failed' RETURNING id, inventory_id",
+    [(req.params as any).id]);
+  if (!r.rows[0]) return reply.code(404).send({ error: { code: "NOT_FAILED" } });
+  await pool.query("UPDATE inventory SET status='withdrawing' WHERE id=$1", [r.rows[0].inventory_id]);
+  return { ok: true };
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

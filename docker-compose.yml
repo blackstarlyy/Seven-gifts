@@ -33,6 +33,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       BOT_TOKEN: ${BOT_TOKEN}
       INTERNAL_SECRET: ${INTERNAL_SECRET}
+      ADMIN_SECRET: ${ADMIN_SECRET}
     ports:
       - "127.0.0.1:3001:3001"
     depends_on:

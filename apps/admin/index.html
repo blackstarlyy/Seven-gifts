@@ -1,0 +1,78 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seven Gifts Admin</title>
+<style>
+body{font-family:system-ui;background:#0d1020;color:#e8eaf6;margin:0;padding:16px}
+h1{font-size:20px} h2{font-size:16px;margin:24px 0 8px;color:#ffb347}
+.card{background:#171b33;border-radius:12px;padding:12px;margin:8px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid #262c4d;text-align:left;word-break:break-all}
+button{background:#ff9f2e;border:0;border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer}
+input{background:#0d1020;color:#fff;border:1px solid #333a63;border-radius:8px;padding:6px;width:90px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.stat{background:#171b33;border-radius:12px;padding:12px}.stat b{font-size:20px;display:block;color:#ffd166}
+small{color:#9aa3c7}
+</style></head><body>
+<h1>🌋 Seven Gifts Admin</h1>
+<div id="login" class="card">
+  <p>Admin secret:</p>
+  <input id="secret" type="password" style="width:260px">
+  <button onclick="login()">Gir</button>
+</div>
+<div id="panel" style="display:none">
+  <div class="stats" id="stats"></div>
+  <h2>🎁 Hediyeler (fiyat GRAM)</h2><div class="card"><table id="gifts"></table></div>
+  <h2>👥 Kullanıcılar</h2><div class="card"><table id="users"></table></div>
+  <h2>🔐 Vault hediyeleri</h2><div class="card"><table id="vault"></table></div>
+  <h2>📤 Withdraw işleri</h2><div class="card"><table id="withdraws"></table></div>
+  <button onclick="loadAll()">↻ Yenile</button>
+  <button onclick="localStorage.removeItem('admin_secret');location.reload()">Çıkış</button>
+</div>
+<script>
+const API="https://api.itez.uz";
+const gram=n=>(Number(n)/1e9).toFixed(2);
+async function api(path,opts={}){
+  const r=await fetch(API+path,{...opts,headers:{"x-admin-secret":localStorage.getItem("admin_secret")||"","Content-Type":"application/json",...(opts.headers||{})}});
+  if(!r.ok) throw new Error((await r.json())?.error?.code||r.status);
+  return r.json();
+}
+async function login(){
+  localStorage.setItem("admin_secret",document.getElementById("secret").value.trim());
+  try{ await api("/admin/stats"); show(); }catch(e){ alert("Hata: "+e.message); }
+}
+function show(){ document.getElementById("login").style.display="none"; document.getElementById("panel").style.display="block"; loadAll(); }
+async function loadAll(){
+  const s=await api("/admin/stats");
+  document.getElementById("stats").innerHTML=[
+    ["Kullanıcı",s.users],["Envanter",s.inventory_owned],["Vault hediye",s.vault_gifts],
+    ["Withdraw bekleyen",s.withdraw_pending],["Withdraw hatalı",s.withdraw_failed],
+    ["Toplam bakiye",gram(s.total_balance_nano)+" GRAM"],["Ledger 24s",s.ledger_24h]
+  ].map(x=>`<div class="stat"><b>${x[1]}</b><small>${x[0]}</small></div>`).join("");
+  const g=await api("/admin/gifts");
+  document.getElementById("gifts").innerHTML="<tr><th>Hediye</th><th>Fiyat</th><th>Stars</th><th></th></tr>"+
+    g.gifts.map(x=>`<tr><td>${x.name}<br><small>${x.slug}${x.is_unique?" · unique":""}</small></td>
+    <td><input id="price-${x.id}" type="number" step="0.01" value="${Number(x.floor_price_nano)/1e9}"></td>
+    <td>${x.stars_price??"-"}</td>
+    <td><button onclick="setPrice(${x.id})">Kaydet</button></td></tr>`).join("");
+  const u=await api("/admin/users");
+  document.getElementById("users").innerHTML="<tr><th>Kullanıcı</th><th>Bakiye</th><th>+/- GRAM</th><th></th></tr>"+
+    u.users.map(x=>`<tr><td>${x.first_name||""} <small>@${x.username||"-"} · Lv${x.level}</small></td>
+    <td>${gram(x.balance_nano||0)}</td>
+    <td><input id="bal-${x.id}" type="number" step="0.01" placeholder="örn 10"></td>
+    <td><button onclick="adjust(${x.id})">Uygula</button></td></tr>`).join("");
+  const v=await api("/admin/vault");
+  document.getElementById("vault").innerHTML="<tr><th>Hediye</th><th>Gönderen</th><th>Durum</th></tr>"+
+    (v.vault_gifts.map(x=>`<tr><td>${x.unique_slug||x.title||x.saved_id}</td><td>@${x.username||x.from_tg_id||"-"}</td><td>${x.status}</td></tr>`).join("")||"<tr><td>Boş</td></tr>");
+  const w=await api("/admin/withdraws");
+  document.getElementById("withdraws").innerHTML="<tr><th>Hediye</th><th>Kullanıcı</th><th>Durum</th><th></th></tr>"+
+    (w.withdraws.map(x=>`<tr><td>${x.gift}</td><td>@${x.username||"-"}</td><td>${x.status}${x.error?"<br><small>"+x.error+"</small>":""}</td>
+    <td>${x.status==="failed"?`<button onclick="retry(${x.id})">Tekrar dene</button>`:""}</td></tr>`).join("")||"<tr><td>Boş</td></tr>");
+}
+async function setPrice(id){ const gramVal=Number(document.getElementById("price-"+id).value);
+  await api("/admin/gifts/"+id+"/price",{method:"POST",body:JSON.stringify({gram:gramVal})}); alert("Fiyat güncellendi"); loadAll(); }
+async function adjust(id){ const gramVal=Number(document.getElementById("bal-"+id).value);
+  if(!gramVal) return alert("Miktar yaz"); if(!confirm(id+" id kullanıcıya "+gramVal+" GRAM?")) return;
+  await api("/admin/users/"+id+"/balance",{method:"POST",body:JSON.stringify({gram:gramVal})}); loadAll(); }
+async function retry(id){ await api("/admin/withdraws/"+id+"/retry",{method:"POST",body:"{}"}); loadAll(); }
+if(localStorage.getItem("admin_secret")){ api("/admin/stats").then(show).catch(()=>{}); }
+</script></body></html>
