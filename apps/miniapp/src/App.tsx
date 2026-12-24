@@ -360,7 +360,11 @@ export default function App() {
         {result && <div className="hero">{result.error ? "Error: "+result.error : "🎁 You won: "+result.gift.name+" ("+(Number(result.gift.floor_price_nano)/1e9)+" GRAM)"}</div>}
         {cases.map(c=><div key={c.id} className="case">
           <b>{c.name}</b><span>{Number(c.price_nano)/1e9} GRAM</span>
-          <small>{c.items.map((i:any)=>i.name).join(" · ")}</small>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+            {[...c.items].sort((a:any,b:any)=>Number(b.floor_price_nano)-Number(a.floor_price_nano)).slice(0,8).map((i:any)=>
+              <img key={i.gift_id} src={i.image_url} title={i.name} alt={i.name} style={{width:40,height:40,objectFit:"contain"}}/>)}
+            {c.items.length>8 && <small>+{c.items.length-8} more</small>}
+          </div>
           <button disabled={busy} onClick={()=>openCase(c.slug)}>{busy?"Opening...":"Open"}</button>
         </div>)}
       </section>}
