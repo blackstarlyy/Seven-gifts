@@ -36,11 +36,14 @@ async function ensureCatalogGift(g) {
       const buf = await client.downloadMedia(model.document, { thumb: "m" });
       if (buf) { fs.writeFileSync("/gifts-img/" + slug + ".jpg", buf); imageUrl = "/gifts/" + slug + ".jpg"; }
     } catch (e) { console.log("UNIQUE_IMG_ERR", slug, e.message); }
+    const cat = await db.query(
+      "select floor_price_nano from gifts where name=$1 and tg_gift_id is not null limit 1", [g.title]);
+    const floor = cat.rows[0]?.floor_price_nano || 0;
     const r = await db.query(
-      `insert into gifts (slug, name, is_unique, image_url) values ($1,$2,true,$3)
+      `insert into gifts (slug, name, is_unique, image_url, floor_price_nano) values ($1,$2,true,$3,$4)
        on conflict (slug) do update set name=excluded.name, image_url=coalesce(excluded.image_url, gifts.image_url)
        returning id, floor_price_nano`,
-      [slug, g.title + " #" + g.num, imageUrl]);
+      [slug, g.title + " #" + g.num, imageUrl, floor]);
     return r.rows[0];
   }
   const stars = Number(g.stars || 0);
