@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -22,6 +22,10 @@ export default function App() {
   const [diceRes, setDiceRes] = useState<any>(null);
   const [mineCount, setMineCount] = useState(3);
   const [mines, setMines] = useState<any>(null);
+  const [gifts, setGifts] = useState<any[]>([]);
+  const [upSrc, setUpSrc] = useState<any>(null);
+  const [upTgt, setUpTgt] = useState<any>(null);
+  const [upRes, setUpRes] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -83,6 +87,27 @@ export default function App() {
     if(!d) return;
     setMines({opened:d.opened,positions:d.positions,over:true,
       msg:"🎉 Cashed out "+(Number(d.payout_nano)/1e9).toFixed(2)+" GRAM ("+d.mult.toFixed(2)+"x)"});
+  }
+  async function loadUpgrade(){
+    const [a,b]=await Promise.all([
+      fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}),
+      fetch(API+"/gifts")]);
+    const di=await a.json(), dg=await b.json();
+    setInv(di.inventory??[]); setGifts(dg.gifts??[]);
+    setUpSrc(null); setUpTgt(null); setUpRes(null); setView("upgrade");
+  }
+  async function doUpgrade(){
+    if(!upSrc||!upTgt) return;
+    if(!confirm("Risk "+upSrc.name+" for "+upTgt.name+"?")) return;
+    setBusy(true);
+    const r=await fetch(API+"/games/upgrade",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify({inventory_id:upSrc.id,target_gift_id:upTgt.id})});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ setUpRes({error:d?.error?.code??"ERROR"}); return; }
+    setUpRes(d); setUpSrc(null);
+    const a=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}});
+    const di=await a.json(); setInv(di.inventory??[]);
   }
   async function loadRef(){
     const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
@@ -247,10 +272,34 @@ export default function App() {
             <button disabled={busy} onClick={cashoutMines}>Cash out {mines.cashout?.toFixed(2)} GRAM</button>}
         </div>}
       </section>}
+      {view==="upgrade" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>⬆️ Upgrade</h2>
+          <p>{upRes?.error ? "Error: "+upRes.error :
+              upRes ? (upRes.won ? "🎉 "+upRes.from+" → "+upRes.to+"! You won!"
+                                 : "💀 "+upRes.from+" burned. Chance was "+(upRes.chance*100).toFixed(1)+"%")
+                    : "Pick your gift and a target"}</p></div>
+        <div className="case"><b>Your gift</b>
+          {inv.length===0 && <small>Inventory is empty, open a box first</small>}
+          {inv.map(i=><button key={i.id} onClick={()=>setUpSrc(i)}
+            style={upSrc?.id===i.id?{outline:"2px solid #fff"}:{}}>
+            {i.name} · {Number(i.floor_price_nano)/1e9} GRAM</button>)}
+        </div>
+        <div className="case"><b>Target</b>
+          {gifts.filter(g=>!upSrc || Number(g.floor_price_nano)>Number(upSrc.floor_price_nano))
+            .map(g=><button key={g.id} onClick={()=>setUpTgt(g)}
+              style={upTgt?.id===g.id?{outline:"2px solid #fff"}:{}}>
+              {g.name} · {Number(g.floor_price_nano)/1e9} GRAM</button>)}
+        </div>
+        {upSrc && upTgt && <div className="case">
+          <b>Chance: {((Number(upSrc.floor_price_nano)/Number(upTgt.floor_price_nano))*95).toFixed(1)}%</b>
+          <button disabled={busy} onClick={doUpgrade}>{busy?"...":"Upgrade!"}</button>
+        </div>}
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } }}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>

@@ -514,5 +514,58 @@ app.post("/games/mines/cashout", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+app.get("/gifts", async () => {
+  const r = await pool.query(
+    "SELECT id, name, rarity, floor_price_nano FROM gifts ORDER BY floor_price_nano");
+  return { gifts: r.rows };
+});
+
+app.post("/games/upgrade", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const invId = Number((req.body as any)?.inventory_id);
+  const targetId = Number((req.body as any)?.target_gift_id);
+  if (!invId || !targetId) return reply.code(400).send({ error: { code: "BAD_INPUT" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const src = await client.query(
+      `SELECT i.id, i.status, g.name, g.floor_price_nano FROM inventory i
+       JOIN gifts g ON g.id=i.gift_id WHERE i.id=$1 AND i.user_id=$2 FOR UPDATE OF i`,
+      [invId, payload.sub]);
+    const item = src.rows[0];
+    if (!item || item.status !== "owned") {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "ITEM_NOT_OWNED" } });
+    }
+    const tgt = await client.query("SELECT id, name, floor_price_nano FROM gifts WHERE id=$1", [targetId]);
+    const target = tgt.rows[0];
+    if (!target) { await client.query("ROLLBACK"); return reply.code(404).send({ error: { code: "TARGET_NOT_FOUND" } }); }
+    if (BigInt(target.floor_price_nano) <= BigInt(item.floor_price_nano)) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "TARGET_MUST_BE_HIGHER" } });
+    }
+    const chance = (Number(item.floor_price_nano) / Number(target.floor_price_nano)) * 0.95;
+    const roll = crypto.randomInt(0, 10000) / 10000;
+    const won = roll < chance;
+    await client.query("UPDATE inventory SET status=$1 WHERE id=$2", [won ? "upgraded" : "burned", invId]);
+    let newItemId = null;
+    if (won) {
+      const ins = await client.query(
+        "INSERT INTO inventory (user_id,gift_id,source,acquired_price_nano) VALUES ($1,$2,'upgrade',$3) RETURNING id",
+        [payload.sub, target.id, item.floor_price_nano]);
+      newItemId = ins.rows[0].id;
+    }
+    await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,payout_nano,detail) VALUES ($1,'upgrade',$2,$3,$4)",
+      [payload.sub, item.floor_price_nano, won ? target.floor_price_nano : 0,
+       JSON.stringify({ from: item.name, to: target.name, chance, roll, won })]);
+    await client.query("COMMIT");
+    return { won, chance, roll, from: item.name, to: target.name, new_item_id: newItemId };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
