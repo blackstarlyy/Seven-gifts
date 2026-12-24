@@ -47,6 +47,23 @@ services:
       BOT_TOKEN: ${BOT_TOKEN}
       INTERNAL_SECRET: ${INTERNAL_SECRET}
       API_URL: http://api:3001
+  vault:
+    build: ./apps/vault
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    environment:
+      TG_API_ID: ${TG_API_ID}
+      TG_API_HASH: ${TG_API_HASH}
+      DATABASE_URL: postgres://seven:${POSTGRES_PASSWORD}@postgres:5432/seven_gifts
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+      API_URL: http://api:3001
+    volumes:
+      - vaultdata:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
 volumes:
+  vaultdata:
   pgdata:
   redisdata:
