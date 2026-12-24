@@ -39,6 +39,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+  bot:
+    build: ./apps/bot
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
 volumes:
   pgdata:
   redisdata:

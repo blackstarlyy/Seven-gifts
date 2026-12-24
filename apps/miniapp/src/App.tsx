@@ -11,6 +11,21 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
+  const [view, setView] = useState<"home"|"boxes"|"inventory">("home");
+  const [cases, setCases] = useState<any[]>([]);
+  const [inv, setInv] = useState<any[]>([]);
+  const [result, setResult] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const token = () => localStorage.getItem("sg_token") ?? "";
+  async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
+  async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
+  async function openCase(slug:string){ setBusy(true); setResult(null);
+    const r=await fetch(API+"/cases/"+slug+"/open",{method:"POST",headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ setResult({error:d?.error?.code??"ERROR"}); return; }
+    setResult(d);
+    setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+  }
 
   useEffect(() => {
     const tg = (window as any).Telegram?.WebApp;
@@ -51,11 +66,27 @@ export default function App() {
         </div>
         <div className="balance">◆ {balance} <button>+</button></div>
       </header>
+      {view==="boxes" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        {result && <div className="hero">{result.error ? "Error: "+result.error : "🎁 You won: "+result.gift.name+" ("+(Number(result.gift.floor_price_nano)/1e9)+" GRAM)"}</div>}
+        {cases.map(c=><div key={c.id} className="case">
+          <b>{c.name}</b><span>{Number(c.price_nano)/1e9} GRAM</span>
+          <small>{c.items.map((i:any)=>i.name).join(" · ")}</small>
+          <button disabled={busy} onClick={()=>openCase(c.slug)}>{busy?"Opening...":"Open"}</button>
+        </div>)}
+      </section>}
+      {view==="inventory" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        {inv.length===0 && <div className="hero">Inventory is empty</div>}
+        {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small></div>)}
+      </section>}
+      {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode"><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>m==="Boxes"&&loadCases()}><span className="seven">7</span>{m}</button>)}
       </section>
-      <nav><button>Home</button><button>Inventory</button><button>Friends</button><button>Profile</button></nav>
+      </>}
+      <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button>Friends</button><button>Profile</button></nav>
     </div>
   );
 }

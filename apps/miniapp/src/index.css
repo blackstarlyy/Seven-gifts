@@ -23,3 +23,8 @@ header { display:flex; justify-content:space-between; align-items:center; }
 .mode .seven { font-size:34px; color:#f5c451; text-shadow:0 0 16px #7b2ff7; }
 nav { position:fixed; left:12px; right:12px; bottom:12px; max-width:496px; margin:auto; display:grid; grid-template-columns:repeat(4,1fr); background:#101736ee; border:1px solid #ffffff1a; border-radius:18px; padding:10px; }
 nav button { background:none;border:0;color:#cdd4f5;font-weight:600; }
+.case { background:#141b3d; border:1px solid #ffffff1a; border-radius:16px; padding:16px; margin:12px 0; display:flex; flex-direction:column; gap:6px; }
+.case span { color:#f5c451; font-weight:700; }
+.case small { color:#9aa3c7; }
+.case button { background:linear-gradient(135deg,#ff7a18,#f5c451); border:0; border-radius:12px; padding:12px; font-weight:900; }
+.back { background:none; border:0; color:#f5c451; font-weight:700; padding:8px 0; }

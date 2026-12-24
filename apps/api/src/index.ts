@@ -104,5 +104,92 @@ app.get("/me", async (req, reply) => {
   return { user: res.rows[0], wallets: wallets.rows };
 });
 
+
+function requireUser(req: any) {
+  const auth = req.headers.authorization ?? "";
+  return verifyJwt(auth.replace("Bearer ", ""));
+}
+
+app.get("/cases", async () => {
+  const res = await pool.query(
+    `SELECT c.id,c.slug,c.name,c.price_nano,c.image_url,
+       COALESCE(json_agg(json_build_object(
+         'gift_id',g.id,'name',g.name,'slug',g.slug,'image_url',g.image_url,
+         'floor_price_nano',g.floor_price_nano,'rarity',g.rarity,'weight',ci.weight
+       ) ORDER BY ci.weight DESC) FILTER (WHERE g.id IS NOT NULL),'[]') AS items
+     FROM cases c
+     LEFT JOIN case_items ci ON ci.case_id=c.id
+     LEFT JOIN gifts g ON g.id=ci.gift_id AND g.is_active
+     WHERE c.is_active GROUP BY c.id ORDER BY c.sort`
+  );
+  return { cases: res.rows };
+});
+
+app.get("/inventory", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const res = await pool.query(
+    `SELECT i.id,i.status,i.source,i.created_at,g.name,g.slug,g.image_url,g.floor_price_nano,g.rarity
+     FROM inventory i JOIN gifts g ON g.id=i.gift_id
+     WHERE i.user_id=$1 AND i.status='owned' ORDER BY i.created_at DESC`,
+    [payload.sub]
+  );
+  return { inventory: res.rows };
+});
+
+app.post("/cases/:slug/open", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const slug = (req.params as any).slug;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const caseRes = await client.query("SELECT * FROM cases WHERE slug=$1 AND is_active", [slug]);
+    const box = caseRes.rows[0];
+    if (!box) { await client.query("ROLLBACK"); return reply.code(404).send({ error: { code: "CASE_NOT_FOUND" } }); }
+    const wal = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE",
+      [payload.sub]
+    );
+    const balance = BigInt(wal.rows[0].balance_nano);
+    const price = BigInt(box.price_nano);
+    if (balance < price) { await client.query("ROLLBACK"); return reply.code(402).send({ error: { code: "INSUFFICIENT_BALANCE" } }); }
+    const items = await client.query(
+      `SELECT g.*,ci.weight FROM case_items ci JOIN gifts g ON g.id=ci.gift_id
+       WHERE ci.case_id=$1 AND g.is_active`, [box.id]
+    );
+    const total = items.rows.reduce((s: number, r: any) => s + r.weight, 0);
+    let roll = crypto.randomInt(total);
+    let gift = items.rows[0];
+    for (const r of items.rows) { if (roll < r.weight) { gift = r; break; } roll -= r.weight; }
+    const seedHash = crypto.createHash("sha256").update(`${payload.sub}:${box.id}:${Date.now()}:${roll}`).digest("hex");
+    await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1, version=version+1 WHERE user_id=$2 AND currency='GRAM'",
+      [price.toString(), payload.sub]
+    );
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type) VALUES ($1,'GRAM',$2,'case_open','case')",
+      [payload.sub, (-price).toString()]
+    );
+    const open = await client.query(
+      "INSERT INTO case_opens (user_id,case_id,gift_id,price_nano,seed_hash) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+      [payload.sub, box.id, gift.id, price.toString(), seedHash]
+    );
+    const inv = await client.query(
+      "INSERT INTO inventory (user_id,gift_id,source,source_ref,acquired_price_nano) VALUES ($1,$2,'case',$3,$4) RETURNING id",
+      [payload.sub, gift.id, String(open.rows[0].id), gift.floor_price_nano]
+    );
+    await client.query("COMMIT");
+    return {
+      open_id: open.rows[0].id, inventory_id: inv.rows[0].id,
+      gift: { id: gift.id, name: gift.name, slug: gift.slug, image_url: gift.image_url, floor_price_nano: gift.floor_price_nano, rarity: gift.rarity },
+      balance_nano: (balance - price).toString()
+    };
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
