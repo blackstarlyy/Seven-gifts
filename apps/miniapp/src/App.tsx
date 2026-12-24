@@ -390,7 +390,14 @@ export default function App() {
         <button className="back" onClick={()=>setView("home")}>← Back</button>
         <div className="hero"><h2>Deposit gifts 🎁</h2><p>Send any gift to <b>@SevenGiftsVault</b> on Telegram. It appears here within a minute.</p></div>
         {inv.length===0 && <div className="hero">Inventory is empty</div>}
-        {inv.map(i=><div key={i.id} className="case">{i.image_url && <img src={i.image_url} style={{width:64,height:64,borderRadius:12}}/>}<b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button>{i.can_withdraw && <button disabled={busy} onClick={()=>withdrawItem(i.id)}>Withdraw to Telegram</button>}</div>)}
+        <div className="inv-grid">{inv.map(i=><div key={i.id} className={"inv-card r-"+i.rarity}>
+          {i.image_url && <img src={i.image_url} alt={i.name}/>}
+          <b>{i.name}</b>
+          <span>◆ {Number(i.floor_price_nano)/1e9}</span>
+          <small>{i.rarity} · {i.source}</small>
+          <button disabled={busy} onClick={()=>sellItem(i.id)}>Sell</button>
+          {i.can_withdraw && <button className="wd" disabled={busy} onClick={()=>withdrawItem(i.id)}>Withdraw</button>}
+        </div>)}</div>
       </section>}
       {view==="friends" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
