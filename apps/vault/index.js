@@ -140,6 +140,15 @@ async function syncNames() {
       } catch (e) { /* tek isim hatasi gec */ }
     }
     console.log("NAMES_SYNCED", n);
+    const ci = await db.query(`
+      insert into case_items (case_id,gift_id,weight)
+      select c.id,g.id,greatest(1,10000/g.stars_price) from cases c join gifts g
+       on g.tg_gift_id is not null and g.name not like '%Gift % Stars'
+       and ((c.slug='gift-box' and g.stars_price between 15 and 50)
+         or (c.slug='premium-box' and g.stars_price between 100 and 500)
+         or (c.slug='whale-box' and g.stars_price between 500 and 2500))
+      on conflict do nothing`);
+    console.log("CASE_ITEMS_SEEDED", ci.rowCount);
   } catch (e) { console.log("NAMES_ERROR", e.message); }
 }
 async function syncCatalog() {
