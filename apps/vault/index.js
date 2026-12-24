@@ -149,6 +149,10 @@ async function syncNames() {
          or (c.slug='whale-box' and g.stars_price between 500 and 2500))
       on conflict do nothing`);
     console.log("CASE_ITEMS_SEEDED", ci.rowCount);
+    const ga = await db.query(`update gifts set is_active=true
+      where id in (select gift_id from case_items)
+        and tg_gift_id is not null and name not like '%Gift % Stars'`);
+    console.log("GIFTS_ACTIVATED", ga.rowCount);
   } catch (e) { console.log("NAMES_ERROR", e.message); }
 }
 async function syncCatalog() {
