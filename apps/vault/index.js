@@ -113,6 +113,36 @@ async function processWithdraws() {
   }
 }
 
+async function syncCatalog() {
+  try {
+    const cat = await client.invoke(new Api.payments.GetStarGifts({ hash: 0 }));
+    let n = 0;
+    for (const g of cat.gifts || []) {
+      const stars = Number(g.stars || 0);
+      const emoji = g.sticker?.attributes?.map(a => a.alt).filter(Boolean)[0] || "🎁";
+      const name = emoji + " Gift " + stars + " Stars";
+      const floorNano = BigInt(Math.round(stars * 2e7)).toString();
+      const imgPath = "/gifts-img/" + g.id.toString() + ".jpg";
+      if (!fs.existsSync(imgPath)) {
+        try {
+          const buf = await client.downloadMedia(g.sticker, { thumb: 1 });
+          if (buf) fs.writeFileSync(imgPath, buf);
+        } catch (e) { /* thumb yoksa gec */ }
+      }
+      await db.query(
+        `insert into gifts (slug, name, tg_gift_id, stars_price, floor_price_nano, image_url, is_active)
+         values ($1,$2,$3,$4,$5,$6,false)
+         on conflict (tg_gift_id) do update set stars_price=excluded.stars_price,
+           image_url=excluded.image_url,
+           name=case when gifts.name like '%Gift % Stars' then excluded.name else gifts.name end`,
+        ["tg-" + g.id.toString(), name, g.id.toString(), stars, floorNano, "/gifts/" + g.id.toString() + ".jpg"]);
+      n++;
+    }
+    console.log("CATALOG_SYNCED", n);
+  } catch (e) { console.log("CATALOG_ERROR", e.message); }
+}
+await syncCatalog();
+setInterval(syncCatalog, 6 * 3600 * 1000);
 await scanDeposits();
 setInterval(scanDeposits, 30000);
 setInterval(processWithdraws, 15000);

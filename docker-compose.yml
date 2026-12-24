@@ -61,6 +61,7 @@ services:
       API_URL: http://api:3001
     volumes:
       - vaultdata:/data
+      - ./apps/miniapp/dist/gifts:/gifts-img
     depends_on:
       postgres:
         condition: service_healthy
