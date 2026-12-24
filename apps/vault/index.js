@@ -121,6 +121,24 @@ async function processWithdraws() {
   }
 }
 
+async function syncNames() {
+  try {
+    const names = await (await fetch("https://api.changes.tg/gifts")).json();
+    let n = 0;
+    for (const name of names) {
+      try {
+        const d = await (await fetch("https://api.changes.tg/gift/" + encodeURIComponent(name))).json();
+        if (d.gift?.id) {
+          const r = await db.query(
+            "update gifts set name=$1 where tg_gift_id=$2 and name like '%Gift % Stars'",
+            [d.gift.name, d.gift.id]);
+          n += r.rowCount;
+        }
+      } catch (e) { /* tek isim hatasi gec */ }
+    }
+    console.log("NAMES_SYNCED", n);
+  } catch (e) { console.log("NAMES_ERROR", e.message); }
+}
 async function syncCatalog() {
   try {
     const cat = await client.invoke(new Api.payments.GetStarGifts({ hash: 0 }));
@@ -162,6 +180,7 @@ for (const [slug, dbSlug] of [["BDayCandle-1","bday-candle"],["EternalCandle-1",
   } catch(e){ console.log("SEED_IMG_ERR", dbSlug, e.message); }
 }
 await syncCatalog();
+await syncNames();
 setInterval(syncCatalog, 6 * 3600 * 1000);
 await scanDeposits();
 setInterval(scanDeposits, 30000);
