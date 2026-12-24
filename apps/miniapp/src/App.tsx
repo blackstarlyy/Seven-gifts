@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts"|"rocket"|"pvp">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts"|"rocket"|"pvp"|"leaderboard">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -47,6 +47,7 @@ export default function App() {
   const [pv, setPv] = useState<any>(null);
   const [pvBet, setPvBet] = useState(1);
   const [pvMsg, setPvMsg] = useState("");
+  const [lb, setLb] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function rkState(){
     const r=await fetch(API+"/games/rocket/state",{headers:{Authorization:"Bearer "+token()}});
@@ -111,6 +112,11 @@ export default function App() {
   async function pvCancel(id:number){
     const d=await pvCall("/games/pvp/"+id+"/cancel");
     if(d) setPvMsg("Duel cancelled, bet refunded");
+  }
+  async function loadLb(){
+    const r=await fetch(API+"/leaderboard",{headers:{Authorization:"Bearer "+token()}});
+    if(r.ok) setLb(await r.json());
+    setView("leaderboard");
   }
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -639,8 +645,24 @@ export default function App() {
           </div>)}
         </div>}
       </section>}
+      {view==="leaderboard" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>🏆 Leaderboard</h2>
+          <p>{lb ? "Your rank: #"+lb.my_rank : "Loading..."}</p></div>
+        <div className="case"><b>Top winners</b>
+          {lb?.top?.map((p:any)=><div key={p.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 0",
+              ...(p.me?{outline:"2px solid #7b2ff7",borderRadius:10,padding:"6px 8px"}:{})}}>
+            <span style={{fontSize:18}}>{p.rank===1?"🥇":p.rank===2?"🥈":p.rank===3?"🥉":"#"+p.rank}</span>
+            <span>{p.first_name}{p.username?" @"+p.username:""}{p.me?" (you)":""}</span>
+            <span><b style={{color:"#69f0ae"}}>+{(Number(p.won_nano)/1e9).toFixed(2)}</b>
+              <small> / {(Number(p.wagered_nano)/1e9).toFixed(2)} GRAM</small></span>
+          </div>)}
+          {lb && lb.top.length===0 && <small>No players yet</small>}
+        </div>
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
+      <button className="mode" style={{width:"100%",marginBottom:10,aspectRatio:"auto",padding:"14px 0"}} onClick={loadLb}>🏆 Leaderboard</button>
       <section className="grid">
         {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); if(m==="Crafts") loadCrafts(); if(m==="Rocket"){ setRkMsg(""); setView("rocket"); } if(m==="PvP"){ setPvMsg(""); setView("pvp"); } }}><span className="seven">7</span>{m}</button>)}
       </section>

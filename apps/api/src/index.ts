@@ -1005,5 +1005,33 @@ app.post("/games/pvp/:id/cancel", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+// ---------- Leaderboard ----------
+app.get("/leaderboard", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const rows = await pool.query(
+    `SELECT u.id, u.first_name, u.username, u.avatar_url, u.level,
+            COALESCE(SUM(l.amount_nano) FILTER (WHERE l.amount_nano > 0 AND l.type LIKE '%_win'), 0) AS won_nano,
+            COALESCE(-SUM(l.amount_nano) FILTER (WHERE l.amount_nano < 0 AND l.type LIKE '%_bet'), 0) AS wagered_nano
+     FROM users u LEFT JOIN ledger l ON l.user_id = u.id AND l.currency='GRAM'
+     WHERE u.is_banned = false
+     GROUP BY u.id
+     ORDER BY won_nano DESC, wagered_nano DESC
+     LIMIT 20`);
+  const me = await pool.query(
+    `SELECT COUNT(*) + 1 AS rank FROM (
+       SELECT u.id, COALESCE(SUM(l.amount_nano) FILTER (WHERE l.amount_nano > 0 AND l.type LIKE '%_win'), 0) AS won
+       FROM users u LEFT JOIN ledger l ON l.user_id = u.id AND l.currency='GRAM'
+       GROUP BY u.id) t
+     WHERE t.won > (SELECT COALESCE(SUM(amount_nano),0) FROM ledger
+                    WHERE user_id=$1 AND currency='GRAM' AND amount_nano > 0 AND type LIKE '%_win')`,
+    [payload.sub]);
+  return {
+    top: rows.rows.map((r: any, i: number) => ({ rank: i + 1, ...r, me: Number(r.id) === Number(payload.sub) })),
+    my_rank: Number(me.rows[0].rank),
+  };
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
