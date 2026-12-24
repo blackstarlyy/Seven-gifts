@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -20,6 +20,8 @@ export default function App() {
   const [ref, setRef] = useState<any>(null);
   const [bet, setBet] = useState(1);
   const [diceRes, setDiceRes] = useState<any>(null);
+  const [mineCount, setMineCount] = useState(3);
+  const [mines, setMines] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -54,6 +56,33 @@ export default function App() {
     if(!r.ok){ setDiceRes({error:d?.error?.code??"ERROR"}); return; }
     setDiceRes(d);
     setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+  }
+  async function minesCall(path:string, body?:any){
+    setBusy(true);
+    const r=await fetch(API+path,{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify(body??{})});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ alert("Error: "+(d?.error?.code??"ERROR")); return null; }
+    if(d.balance_nano) setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+    return d;
+  }
+  async function startMines(){
+    const d=await minesCall("/games/mines/start",{bet,mines:mineCount});
+    if(d) setMines({opened:[],positions:null,mult:1,cashout:0,over:false,msg:"Pick a tile!"});
+  }
+  async function revealCell(cell:number){
+    const d=await minesCall("/games/mines/reveal",{cell});
+    if(!d) return;
+    if(d.boom) setMines({opened:d.opened,positions:d.positions,over:true,msg:"💥 Boom! Lost "+bet+" GRAM"});
+    else setMines({opened:d.opened,positions:null,mult:d.mult,cashout:Number(d.cashout_nano)/1e9,over:false,
+      msg:"💎 "+d.opened.length+" safe · "+d.mult.toFixed(2)+"x"});
+  }
+  async function cashoutMines(){
+    const d=await minesCall("/games/mines/cashout");
+    if(!d) return;
+    setMines({opened:d.opened,positions:d.positions,over:true,
+      msg:"🎉 Cashed out "+(Number(d.payout_nano)/1e9).toFixed(2)+" GRAM ("+d.mult.toFixed(2)+"x)"});
   }
   async function loadRef(){
     const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
@@ -188,10 +217,40 @@ export default function App() {
           </div>
         </div>
       </section>}
+      {view==="mines" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>💣 Mines</h2><p>{mines?.msg ?? "Choose bet and mines, then start"}</p></div>
+        {(!mines || mines.over) && <>
+          <div className="case"><b>Bet: {bet} GRAM</b>
+            <div>{[0.1,0.5,1,5,10,25].map(b=>
+              <button key={b} onClick={()=>setBet(b)} style={bet===b?{outline:"2px solid #fff"}:{}}>{b}</button>)}
+            </div>
+          </div>
+          <div className="case"><b>Mines: {mineCount}</b>
+            <div>{[3,5,10].map(n=>
+              <button key={n} onClick={()=>setMineCount(n)} style={mineCount===n?{outline:"2px solid #fff"}:{}}>{n} 💣</button>)}
+            </div>
+            <button disabled={busy} onClick={startMines}>Start game</button>
+          </div>
+        </>}
+        {mines && <div className="case">
+          <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:6}}>
+            {Array.from({length:25},(_,i)=>{
+              const isOpen=mines.opened?.includes(i);
+              const isMine=mines.positions?.includes(i);
+              return <button key={i} disabled={busy||mines.over||isOpen}
+                onClick={()=>revealCell(i)} style={{aspectRatio:"1",fontSize:20}}>
+                {isMine?"💣":isOpen?"💎":"?"}</button>;
+            })}
+          </div>
+          {!mines.over && mines.opened.length>0 &&
+            <button disabled={busy} onClick={cashoutMines}>Cash out {mines.cashout?.toFixed(2)} GRAM</button>}
+        </div>}
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } }}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>

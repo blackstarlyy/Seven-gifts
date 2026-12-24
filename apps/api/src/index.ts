@@ -413,5 +413,106 @@ app.post("/games/dice", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+function minesMult(mines: number, opened: number) {
+  let m = 1;
+  for (let i = 0; i < opened; i++) m *= (25 - i) / (25 - mines - i);
+  return m * 0.97;
+}
+
+app.post("/games/mines/start", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const betNano = BigInt(Math.round(Number((req.body as any)?.bet ?? 0) * 1e9));
+  const mines = Number((req.body as any)?.mines ?? 3);
+  if (betNano < 10000000n || betNano > 100000000000n)
+    return reply.code(400).send({ error: { code: "BAD_BET" } });
+  if (![3, 5, 10].includes(mines)) return reply.code(400).send({ error: { code: "BAD_MINES" } });
+  const positions = new Set<number>();
+  while (positions.size < mines) positions.add(crypto.randomInt(0, 25));
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const active = await client.query(
+      "SELECT id FROM game_rounds WHERE user_id=$1 AND game='mines' AND status='active'", [payload.sub]);
+    if (active.rows[0]) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "GAME_ACTIVE" } }); }
+    const w = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]);
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [betNano.toString(), payload.sub]);
+    const round = await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,status,detail) VALUES ($1,'mines',$2,'active',$3) RETURNING id",
+      [payload.sub, betNano.toString(), JSON.stringify({ mines, positions: [...positions], opened: [] })]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'mines_bet','round',$3)",
+      [payload.sub, (-betNano).toString(), String(round.rows[0].id)]);
+    await client.query("COMMIT");
+    return { round_id: round.rows[0].id, mines, opened: [], mult: 1, balance_nano: String(upd.rows[0].balance_nano) };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
+app.post("/games/mines/reveal", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const cell = Number((req.body as any)?.cell);
+  if (!(cell >= 0 && cell < 25)) return reply.code(400).send({ error: { code: "BAD_CELL" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(
+      "SELECT * FROM game_rounds WHERE user_id=$1 AND game='mines' AND status='active' FOR UPDATE", [payload.sub]);
+    const round = r.rows[0];
+    if (!round) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "NO_ACTIVE_GAME" } }); }
+    const d = round.detail;
+    if (d.opened.includes(cell)) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "ALREADY_OPEN" } }); }
+    if (d.positions.includes(cell)) {
+      await client.query("UPDATE game_rounds SET status='finished' WHERE id=$1", [round.id]);
+      await client.query("COMMIT");
+      return { boom: true, cell, positions: d.positions, opened: d.opened };
+    }
+    d.opened.push(cell);
+    await client.query("UPDATE game_rounds SET detail=$1 WHERE id=$2", [JSON.stringify(d), round.id]);
+    await client.query("COMMIT");
+    const mult = minesMult(d.mines, d.opened.length);
+    return { boom: false, cell, opened: d.opened, mult,
+      cashout_nano: String(BigInt(Math.floor(Number(round.bet_nano) * mult))) };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
+app.post("/games/mines/cashout", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(
+      "SELECT * FROM game_rounds WHERE user_id=$1 AND game='mines' AND status='active' FOR UPDATE", [payload.sub]);
+    const round = r.rows[0];
+    if (!round) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "NO_ACTIVE_GAME" } }); }
+    const d = round.detail;
+    if (d.opened.length === 0) { await client.query("ROLLBACK"); return reply.code(400).send({ error: { code: "OPEN_A_CELL_FIRST" } }); }
+    const mult = minesMult(d.mines, d.opened.length);
+    const payout = BigInt(Math.floor(Number(round.bet_nano) * mult));
+    await client.query("UPDATE game_rounds SET status='finished', payout_nano=$1 WHERE id=$2", [payout.toString(), round.id]);
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [payout.toString(), payload.sub]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'mines_win','round',$3)",
+      [payload.sub, payout.toString(), String(round.id)]);
+    await client.query("COMMIT");
+    return { ok: true, mult, payout_nano: payout.toString(), positions: d.positions, opened: d.opened,
+      balance_nano: String(upd.rows[0].balance_nano) };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
