@@ -1033,5 +1033,37 @@ app.get("/leaderboard", async (req, reply) => {
   };
 });
 
+
+// ---------- Profile ----------
+app.get("/profile", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const u = await pool.query(
+    "SELECT id, first_name, username, avatar_url, level, xp, ref_code, created_at FROM users WHERE id=$1",
+    [payload.sub]);
+  const stats = await pool.query(
+    `SELECT
+       COALESCE(-SUM(amount_nano) FILTER (WHERE amount_nano < 0 AND type LIKE '%_bet'), 0) AS wagered_nano,
+       COALESCE(SUM(amount_nano) FILTER (WHERE amount_nano > 0 AND type LIKE '%_win'), 0) AS won_nano,
+       COALESCE(MAX(amount_nano) FILTER (WHERE amount_nano > 0 AND type LIKE '%_win'), 0) AS biggest_win_nano,
+       COUNT(*) FILTER (WHERE type LIKE '%_bet') AS bets
+     FROM ledger WHERE user_id=$1 AND currency='GRAM'`, [payload.sub]);
+  const inv = await pool.query(
+    `SELECT COUNT(*) AS cnt, COALESCE(SUM(g.floor_price_nano),0) AS value_nano
+     FROM inventory i JOIN gifts g ON g.id=i.gift_id
+     WHERE i.user_id=$1 AND i.status='owned'`, [payload.sub]);
+  const refs = await pool.query(
+    "SELECT COUNT(*) AS cnt FROM users WHERE referrer_id=$1", [payload.sub]);
+  const wageredGram = Number(stats.rows[0].wagered_nano) / 1e9;
+  const xp = Math.floor(wageredGram);
+  const level = 1 + Math.floor(Math.sqrt(xp / 10));
+  await pool.query("UPDATE users SET level=$1, xp=$2 WHERE id=$3", [level, xp, payload.sub]);
+  return {
+    user: u.rows[0], stats: stats.rows[0],
+    inventory: inv.rows[0], referrals: Number(refs.rows[0].cnt),
+    xp, level, next_level_xp: Math.pow(level, 2) * 10,
+  };
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });

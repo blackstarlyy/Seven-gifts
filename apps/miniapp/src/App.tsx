@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts"|"rocket"|"pvp"|"leaderboard">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts"|"rocket"|"pvp"|"leaderboard"|"profile">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -48,6 +48,7 @@ export default function App() {
   const [pvBet, setPvBet] = useState(1);
   const [pvMsg, setPvMsg] = useState("");
   const [lb, setLb] = useState<any>(null);
+  const [prof, setProf] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function rkState(){
     const r=await fetch(API+"/games/rocket/state",{headers:{Authorization:"Bearer "+token()}});
@@ -117,6 +118,11 @@ export default function App() {
     const r=await fetch(API+"/leaderboard",{headers:{Authorization:"Bearer "+token()}});
     if(r.ok) setLb(await r.json());
     setView("leaderboard");
+  }
+  async function loadProfile(){
+    const r=await fetch(API+"/profile",{headers:{Authorization:"Bearer "+token()}});
+    if(r.ok) setProf(await r.json());
+    setView("profile");
   }
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -660,6 +666,34 @@ export default function App() {
           {lb && lb.top.length===0 && <small>No players yet</small>}
         </div>
       </section>}
+      {view==="profile" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero">
+          {prof?.user?.avatar_url
+            ? <img src={prof.user.avatar_url} style={{width:72,height:72,borderRadius:"50%"}}/>
+            : <div className="ava" style={{width:72,height:72,fontSize:32}}>7</div>}
+          <h2>{prof?.user?.first_name ?? "..."}</h2>
+          <p>{prof?.user?.username ? "@"+prof.user.username+" · " : ""}Level {prof?.level ?? 1}</p>
+          {prof && <>
+            <div style={{height:10,borderRadius:99,background:"#23263f",overflow:"hidden",margin:"10px 0 4px"}}>
+              <div style={{height:"100%",borderRadius:99,background:"linear-gradient(90deg,#7b2ff7,#f107a3)",
+                width:Math.min(100,(prof.xp/prof.next_level_xp)*100)+"%"}}/>
+            </div>
+            <small>{prof.xp} / {prof.next_level_xp} XP to level {prof.level+1}</small>
+          </>}
+        </div>
+        {prof && <div className="case"><b>Stats</b>
+          {[["🎲 Total bets", prof.stats.bets],
+            ["💸 Wagered", (Number(prof.stats.wagered_nano)/1e9).toFixed(2)+" GRAM"],
+            ["🏆 Won", (Number(prof.stats.won_nano)/1e9).toFixed(2)+" GRAM"],
+            ["🔥 Biggest win", (Number(prof.stats.biggest_win_nano)/1e9).toFixed(2)+" GRAM"],
+            ["🎁 Gifts owned", prof.inventory.cnt+" ("+(Number(prof.inventory.value_nano)/1e9).toFixed(2)+" GRAM)"],
+            ["👥 Referrals", prof.referrals],
+            ["🔑 Ref code", prof.user.ref_code],
+          ].map(([k,v]:any)=><div key={k} style={{display:"flex",justifyContent:"space-between",padding:"6px 0"}}>
+            <span>{k}</span><b>{v}</b></div>)}
+        </div>}
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <button className="mode" style={{width:"100%",marginBottom:10,aspectRatio:"auto",padding:"14px 0"}} onClick={loadLb}>🏆 Leaderboard</button>
@@ -667,7 +701,7 @@ export default function App() {
         {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); if(m==="Crafts") loadCrafts(); if(m==="Rocket"){ setRkMsg(""); setView("rocket"); } if(m==="PvP"){ setPvMsg(""); setView("pvp"); } }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
-      <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>
+      <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button onClick={loadProfile}>Profile</button></nav>
     </div>
   );
 }
