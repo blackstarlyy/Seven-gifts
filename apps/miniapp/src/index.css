@@ -1,0 +1,25 @@
+* { box-sizing: border-box; margin: 0; font-family: system-ui, sans-serif; }
+body { background: #070b1d; color: #fff; }
+.splash { height: 100dvh; display: flex; flex-direction: column; gap: 24px; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 40%, #2a1454, #070b1d 70%); }
+.splash h1 { letter-spacing: 6px; font-size: 22px; color: #f5c451; }
+.box { width: 130px; height: 130px; border-radius: 28px; background: linear-gradient(145deg,#1a1033,#0b0620); border: 2px solid #f5c451; display:flex; align-items:center; justify-content:center; box-shadow: 0 0 60px #7b2ff766, inset 0 0 30px #000; animation: pop 1.6s ease both; }
+.box span { font-size: 84px; font-weight: 900; color: #f5c451; text-shadow: 0 0 24px #ff7a18; }
+.pulse { animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pop { 0%{transform:scale(.6) rotate(-6deg);opacity:0} 60%{transform:scale(1.08) rotate(2deg)} 100%{transform:scale(1)} }
+@keyframes pulse { from{transform:scale(.96)} to{transform:scale(1.04)} }
+.err { color: #ff8a5c; }
+.app { padding: 16px 16px 90px; max-width: 520px; margin: auto; }
+header { display:flex; justify-content:space-between; align-items:center; }
+.profile { display:flex; gap:10px; align-items:center; }
+.profile img,.ava { width:44px;height:44px;border-radius:50%; }
+.ava { background:#2a1454; display:flex;align-items:center;justify-content:center;color:#f5c451;font-weight:900;border:1px solid #f5c451; }
+.profile small { display:block; color:#9aa3c7; }
+.balance { background:#141b3d; padding:8px 8px 8px 14px; border-radius:999px; color:#f5c451; font-weight:700; }
+.balance button { background:linear-gradient(135deg,#ff7a18,#f5c451); border:0; width:28px;height:28px;border-radius:50%; font-weight:900; }
+.hero { margin:20px 0; padding:22px; border-radius:20px; background:linear-gradient(135deg,#2a1454,#141b3d); border:1px solid #7b2ff755; }
+.hero p { color:#9aa3c7; margin-top:6px; }
+.grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+.mode { aspect-ratio:1; border-radius:18px; border:1px solid #ffffff1a; background:linear-gradient(160deg,#1a2148,#0d1230); color:#fff; font-weight:700; display:flex; flex-direction:column; gap:8px; align-items:center; justify-content:center; }
+.mode .seven { font-size:34px; color:#f5c451; text-shadow:0 0 16px #7b2ff7; }
+nav { position:fixed; left:12px; right:12px; bottom:12px; max-width:496px; margin:auto; display:grid; grid-template-columns:repeat(4,1fr); background:#101736ee; border:1px solid #ffffff1a; border-radius:18px; padding:10px; }
+nav button { background:none;border:0;color:#cdd4f5;font-weight:600; }
