@@ -386,7 +386,7 @@ export default function App() {
         <button className="back" onClick={()=>setView("home")}>← Back</button>
         <div className="hero"><h2>Deposit gifts 🎁</h2><p>Send any gift to <b>@SevenGiftsVault</b> on Telegram. It appears here within a minute.</p></div>
         {inv.length===0 && <div className="hero">Inventory is empty</div>}
-        {inv.map(i=><div key={i.id} className="case"><b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button>{i.can_withdraw && <button disabled={busy} onClick={()=>withdrawItem(i.id)}>Withdraw to Telegram</button>}</div>)}
+        {inv.map(i=><div key={i.id} className="case">{i.image_url && <img src={i.image_url} style={{width:64,height:64,borderRadius:12}}/>}<b>{i.name}</b><span>{Number(i.floor_price_nano)/1e9} GRAM</span><small>{i.rarity} · {i.source}</small><button disabled={busy} onClick={()=>sellItem(i.id)}>Sell for {Number(i.floor_price_nano)/1e9} GRAM</button>{i.can_withdraw && <button disabled={busy} onClick={()=>withdrawItem(i.id)}>Withdraw to Telegram</button>}</div>)}
       </section>}
       {view==="friends" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
@@ -475,7 +475,7 @@ export default function App() {
           {gifts.filter(g=>!upSrc || Number(g.floor_price_nano)>Number(upSrc.floor_price_nano))
             .map(g=><button key={g.id} onClick={()=>setUpTgt(g)}
               style={upTgt?.id===g.id?{outline:"2px solid #fff"}:{}}>
-              {g.name} · {Number(g.floor_price_nano)/1e9} GRAM</button>)}
+              {g.image_url && <img src={g.image_url} style={{width:28,height:28,borderRadius:8,verticalAlign:"middle",marginRight:6}}/>}{g.name} · {Number(g.floor_price_nano)/1e9} GRAM</button>)}
         </div>
         {upSrc && upTgt && <div className="case">
           <b>Chance: {((Number(upSrc.floor_price_nano)/Number(upTgt.floor_price_nano))*95).toFixed(1)}%</b>

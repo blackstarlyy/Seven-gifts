@@ -548,7 +548,7 @@ app.post("/games/mines/cashout", async (req, reply) => {
 
 app.get("/gifts", async () => {
   const r = await pool.query(
-    "SELECT id, name, rarity, floor_price_nano FROM gifts ORDER BY floor_price_nano");
+    "SELECT id, name, rarity, floor_price_nano, image_url FROM gifts WHERE is_active ORDER BY floor_price_nano");
   return { gifts: r.rows };
 });
 

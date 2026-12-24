@@ -141,6 +141,18 @@ async function syncCatalog() {
     console.log("CATALOG_SYNCED", n);
   } catch (e) { console.log("CATALOG_ERROR", e.message); }
 }
+for (const [slug, dbSlug] of [["BDayCandle-1","bday-candle"],["EternalCandle-1","eternal-candle"],["SnakeBox-1","snake-box"],["HomemadeCake-1","homemade-cake"],["PreciousPeach-1","precious-peach"],["DurovsCap-1","durovs-cap"],["PlushPepe-1","plush-pepe"]]) {
+  try {
+    const r = await client.invoke(new Api.payments.GetUniqueStarGift({ slug }));
+    const model = r.gift.attributes.find(a => a.className === "StarGiftAttributeModel");
+    const buf = await client.downloadMedia(model.document, { thumb: 1 });
+    if (buf) {
+      fs.writeFileSync("/gifts-img/" + dbSlug + ".jpg", buf);
+      await db.query("update gifts set image_url=$1 where slug=$2", ["/gifts/" + dbSlug + ".jpg", dbSlug]);
+      console.log("SEED_IMG_OK", dbSlug);
+    }
+  } catch(e){ console.log("SEED_IMG_ERR", dbSlug, e.message); }
+}
 await syncCatalog();
 setInterval(syncCatalog, 6 * 3600 * 1000);
 await scanDeposits();
