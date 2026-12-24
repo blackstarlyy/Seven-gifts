@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -26,6 +26,12 @@ export default function App() {
   const [plRisk, setPlRisk] = useState("med");
   const [plRes, setPlRes] = useState<any>(null);
   const [plStep, setPlStep] = useState(-1);
+  const [spBet, setSpBet] = useState(1);
+  const [spFree, setSpFree] = useState(false);
+  const [spAvail, setSpAvail] = useState(false);
+  const [spRes, setSpRes] = useState<any>(null);
+  const [spRot, setSpRot] = useState(0);
+  const [spinning, setSpinning] = useState(false);
   const [gifts, setGifts] = useState<any[]>([]);
   const [upSrc, setUpSrc] = useState<any>(null);
   const [upTgt, setUpTgt] = useState<any>(null);
@@ -126,6 +132,27 @@ export default function App() {
       if(i>=9){ clearInterval(iv); setBusy(false);
         setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x)); }
     },280);
+  }
+  async function loadSpins(){
+    const r=await fetch(API+"/games/spins/status",{headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json();
+    setSpAvail(!!d.free_available); setSpRes(null); setView("spins");
+  }
+  async function doSpin(){
+    setBusy(true); setSpinning(true); setSpRes(null);
+    const r=await fetch(API+"/games/spins",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify(spFree?{free:true}:{bet:spBet})});
+    const d=await r.json();
+    if(!r.ok){ setSpRes({error:d?.error?.code??"ERROR"}); setBusy(false); setSpinning(false); return; }
+    const n=d.segments.length, ang=360/n;
+    const target=360-(d.segment*ang+ang/2);
+    setSpRot(prev=>{ const cur=((prev%360)+360)%360;
+      return prev + 5*360 + ((target-cur+360)%360); });
+    setTimeout(()=>{ setSpRes(d); setBusy(false); setSpinning(false);
+      if(d.free) setSpAvail(false);
+      setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+    },3600);
   }
   async function loadRef(){
     const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
@@ -346,10 +373,48 @@ export default function App() {
           <button disabled={busy} onClick={dropPlinko}>{busy?"Dropping...":"Drop ball"}</button>
         </div>
       </section>}
+      {view==="spins" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>🎡 Spins</h2>
+          <p>{spRes?.error ? "Error: "+spRes.error :
+              spinning ? "Spinning..." :
+              spRes ? (Number(spRes.payout_nano)>0 ? "🎉 +"+(Number(spRes.payout_nano)/1e9).toFixed(2)+" GRAM" : "💧 Nothing this time")
+              : spFree ? "Daily free spin" : "Spin the wheel"}</p></div>
+        <div className="case" style={{display:"flex",flexDirection:"column",alignItems:"center"}}>
+          <div style={{fontSize:24,marginBottom:-6,zIndex:2}}>🔻</div>
+          {(()=>{ const segs=spFree?[0,0.05,0.1,0.2,0.5,1]:[0,0.5,1,1.5,2,3,5,10];
+            const cols=["#3a3f6b","#2e7d5b","#2563eb","#7b2ff7","#c026d3","#ea580c","#dc2626","#ffd54a"];
+            const ang=360/segs.length;
+            return <div style={{width:260,height:260,borderRadius:"50%",position:"relative",
+              border:"6px solid #2a2f5a",transition:"transform 3.5s cubic-bezier(.12,.8,.08,1)",
+              transform:"rotate("+spRot+"deg)",
+              background:"conic-gradient("+segs.map((_,i)=>cols[i%cols.length]+" "+(i*ang)+"deg "+((i+1)*ang)+"deg").join(",")+")"}}>
+              {segs.map((v,i)=><div key={i} style={{position:"absolute",inset:0,
+                transform:"rotate("+(i*ang+ang/2)+"deg)"}}>
+                <span style={{position:"absolute",top:14,left:"50%",transform:"translateX(-50%)",
+                  fontWeight:800,fontSize:15,color:v===10||v===1&&spFree?"#111":"#fff"}}>
+                  {spFree?v:v+"x"}</span></div>)}
+              <div style={{position:"absolute",inset:"42%",borderRadius:"50%",background:"#171a33",
+                display:"flex",alignItems:"center",justifyContent:"center",fontSize:22}}>7</div>
+            </div>; })()}
+        </div>
+        <div className="case"><b>Mode</b>
+          <div>
+            <button onClick={()=>setSpFree(false)} style={!spFree?{outline:"2px solid #fff"}:{}}>Paid</button>
+            <button onClick={()=>setSpFree(true)} style={spFree?{outline:"2px solid #fff"}:{}}>
+              Free {spAvail?"✅":"(used today)"}</button>
+          </div>
+          {!spFree && <><b>Bet: {spBet} GRAM</b>
+          <div>{[0.1,0.5,1,5,10,25].map(b=><button key={b} onClick={()=>setSpBet(b)}
+            style={spBet===b?{outline:"2px solid #fff"}:{}}>{b}</button>)}</div></>}
+          <button disabled={busy||(spFree&&!spAvail)} onClick={doSpin}>
+            {spinning?"Spinning...":spFree?"Free spin":"Spin"}</button>
+        </div>
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } }}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>

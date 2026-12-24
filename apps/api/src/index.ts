@@ -616,5 +616,80 @@ app.post("/games/plinko", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+const SPIN_SEGMENTS = [0, 0.5, 1, 1.5, 2, 3, 5, 10];       // ucretli: carpanlar
+const SPIN_WEIGHTS  = [30, 25, 20, 12, 7, 4, 1.5, 0.5];    // agirliklar (toplam 100)
+const FREE_SEGMENTS = [0, 0.05, 0.1, 0.2, 0.5, 1];         // ucretsiz: GRAM oduller
+const FREE_WEIGHTS  = [35, 30, 20, 10, 4, 1];
+
+function weightedPick(weights: number[]): number {
+  const total = weights.reduce((a, b) => a + b, 0);
+  let r = crypto.randomInt(0, Math.round(total * 10)) / 10;
+  for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r < 0) return i; }
+  return weights.length - 1;
+}
+
+app.get("/games/spins/status", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const r = await pool.query(
+    `SELECT 1 FROM game_rounds WHERE user_id=$1 AND game='spins'
+     AND detail->>'free'='true' AND created_at::date = CURRENT_DATE LIMIT 1`, [payload.sub]);
+  return { free_available: r.rows.length === 0,
+           segments: SPIN_SEGMENTS, free_segments: FREE_SEGMENTS };
+});
+
+app.post("/games/spins", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const free = (req.body as any)?.free === true;
+  const betGram = Number((req.body as any)?.bet ?? 0);
+  const betNano = free ? 0n : BigInt(Math.round(betGram * 1e9));
+  if (!free && (betNano < 10000000n || betNano > 100000000000n))
+    return reply.code(400).send({ error: { code: "BAD_BET", min: 0.01, max: 100 } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (free) {
+      const used = await client.query(
+        `SELECT 1 FROM game_rounds WHERE user_id=$1 AND game='spins'
+         AND detail->>'free'='true' AND created_at::date = CURRENT_DATE LIMIT 1`, [payload.sub]);
+      if (used.rows.length > 0) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ error: { code: "FREE_USED_TODAY" } });
+      }
+    }
+    const w = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]);
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    const seg = free ? weightedPick(FREE_WEIGHTS) : weightedPick(SPIN_WEIGHTS);
+    const mult = free ? 0 : SPIN_SEGMENTS[seg];
+    const payout = free
+      ? BigInt(Math.round(FREE_SEGMENTS[seg] * 1e9))
+      : BigInt(Math.floor(Number(betNano) * mult));
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1+$2, version=version+1 WHERE user_id=$3 AND currency='GRAM' RETURNING balance_nano",
+      [betNano.toString(), payout.toString(), payload.sub]);
+    const round = await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,payout_nano,detail) VALUES ($1,'spins',$2,$3,$4) RETURNING id",
+      [payload.sub, betNano.toString(), payout.toString(),
+       JSON.stringify({ free, segment: seg, mult })]);
+    if (betNano > 0n) await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'spins_bet','round',$3)",
+      [payload.sub, (-betNano).toString(), String(round.rows[0].id)]);
+    if (payout > 0n) await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'spins_win','round',$3)",
+      [payload.sub, payout.toString(), String(round.rows[0].id)]);
+    await client.query("COMMIT");
+    return { segment: seg, mult, free, payout_nano: payout.toString(),
+             balance_nano: upd.rows[0].balance_nano,
+             segments: free ? FREE_SEGMENTS : SPIN_SEGMENTS };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
