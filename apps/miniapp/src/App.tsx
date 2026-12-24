@@ -11,7 +11,7 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice"|"mines"|"upgrade"|"plinko"|"spins"|"crafts">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
@@ -32,6 +32,11 @@ export default function App() {
   const [spRes, setSpRes] = useState<any>(null);
   const [spRot, setSpRot] = useState(0);
   const [spinning, setSpinning] = useState(false);
+  const [crSel, setCrSel] = useState<any[]>([]);
+  const [crMode, setCrMode] = useState("normal");
+  const [crRes, setCrRes] = useState<any>(null);
+  const [crStrip, setCrStrip] = useState<number[]>([]);
+  const [crOff, setCrOff] = useState(0);
   const [gifts, setGifts] = useState<any[]>([]);
   const [upSrc, setUpSrc] = useState<any>(null);
   const [upTgt, setUpTgt] = useState<any>(null);
@@ -153,6 +158,32 @@ export default function App() {
       if(d.free) setSpAvail(false);
       setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
     },3600);
+  }
+  async function loadCrafts(){
+    const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}});
+    const d=await r.json();
+    setInv(d.inventory??[]); setCrSel([]); setCrRes(null); setCrStrip([]); setView("crafts");
+  }
+  async function doCraft(){
+    if(crSel.length<2) return;
+    if(!confirm("Craft "+crSel.length+" gifts in "+crMode+" mode?")) return;
+    setBusy(true); setCrRes(null);
+    const r=await fetch(API+"/games/crafts",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify({inventory_ids:crSel.map(i=>i.id),mode:crMode})});
+    const d=await r.json();
+    if(!r.ok){ setCrRes({error:d?.error?.code??"ERROR"}); setBusy(false); return; }
+    const cap=crMode==="safe"?2:crMode==="normal"?8:100;
+    const strip=Array.from({length:30},()=>Math.max(0.05,Math.random()*cap));
+    strip[24]=d.mult;
+    setCrStrip(strip); setCrOff(0);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>setCrOff(-(24*76-110))));
+    setTimeout(async()=>{
+      setCrRes(d); setBusy(false); setCrSel([]);
+      if(d.balance_nano) setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
+      const a=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}});
+      const di=await a.json(); setInv(di.inventory??[]);
+    },3400);
   }
   async function loadRef(){
     const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
@@ -411,10 +442,62 @@ export default function App() {
             {spinning?"Spinning...":spFree?"Free spin":"Spin"}</button>
         </div>
       </section>}
+      {view==="crafts" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>🔨 Crafts</h2>
+          <p>{crRes?.error ? "Error: "+crRes.error :
+              crRes ? "x"+crRes.mult.toFixed(2)+" → "+crRes.result.name+" ("+(Number(crRes.result.floor_price_nano)/1e9)+" GRAM)"+
+                      (Number(crRes.remainder_nano)>0 ? " + "+(Number(crRes.remainder_nano)/1e9).toFixed(2)+" GRAM" : "")
+              : "Merge your gifts into one"}</p></div>
+        <div className="case"><b>Craft Slots {crSel.length}/10</b> <small>Min 2 gifts</small>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:8,marginTop:10}}>
+            {Array.from({length:10}).map((_,i)=>{
+              const it=crSel[i];
+              return <div key={i} onClick={()=>it&&setCrSel(crSel.filter(x=>x.id!==it.id))}
+                style={{aspectRatio:"1",borderRadius:12,display:"flex",flexDirection:"column",
+                alignItems:"center",justifyContent:"center",fontSize:10,textAlign:"center",padding:4,
+                border:it?"2px solid #7b2ff7":"2px dashed #444",
+                background:it?"#241b4d":"transparent",color:it?"#fff":"#666"}}>
+                {it?<><span style={{fontSize:20}}>🎁</span>{it.name}<b>{Number(it.floor_price_nano)/1e9}</b></>:"+"}
+              </div>;})}
+          </div>
+        </div>
+        <div className="case"><b>Your gifts</b>
+          {inv.length===0 && <small>Inventory is empty</small>}
+          {inv.map(i=>{ const sel=crSel.some(x=>x.id===i.id);
+            return <button key={i.id} disabled={busy}
+              onClick={()=>setCrSel(sel?crSel.filter(x=>x.id!==i.id):crSel.length<10?[...crSel,i]:crSel)}
+              style={sel?{outline:"2px solid #7b2ff7",opacity:.55}:{}}>
+              {i.name} · {Number(i.floor_price_nano)/1e9} GRAM</button>;})}
+        </div>
+        <div className="case"><b>Choose mode</b>
+          <div style={{display:"flex",gap:8}}>
+            {[["safe","🛡️ Safe","x2","min 2"],["normal","🎯 Normal","x8","min 5"],["risky","🔥 Risky","x100","min 15"]]
+              .map(([m,label,cap,min])=><button key={m} onClick={()=>setCrMode(m)}
+                style={{flex:1,...(crMode===m?{outline:"2px solid #7b2ff7"}:{})}}>
+                {label}<br/><b style={{fontSize:20}}>{cap}</b><br/><small>{min} GRAM</small></button>)}
+          </div>
+          <p>Craft total: <b>{crSel.reduce((a,i)=>a+Number(i.floor_price_nano),0)/1e9} GRAM</b>
+             {" → "}You get 1 gift worth <b>{crRes?((Number(crRes.result.floor_price_nano)+Number(crRes.remainder_nano))/1e9).toFixed(2):"?"}</b></p>
+          {crStrip.length>0 && <div style={{position:"relative",overflow:"hidden",borderRadius:12,background:"#14172e",padding:"10px 0"}}>
+            <div style={{position:"absolute",left:"50%",top:0,bottom:0,width:2,background:"#ffd54a",zIndex:2}}/>
+            <div style={{display:"flex",gap:8,paddingLeft:8,width:"max-content",
+              transform:"translateX("+crOff+"px)",
+              transition:crOff===0?"none":"transform 3.3s cubic-bezier(.1,.7,.05,1)"}}>
+              {crStrip.map((v,i)=><div key={i} style={{width:68,textAlign:"center",padding:"10px 0",
+                borderRadius:10,fontWeight:800,
+                background:v>=2?"#7b2ff7":v>=1?"#2e2a5e":"#23263f",
+                color:v>=1?"#fff":"#888"}}>x{v.toFixed(2)}</div>)}
+            </div>
+          </div>}
+          <button disabled={busy||crSel.length<2} onClick={doCraft}>
+            {busy?"Crafting...":crSel.length<2?"Add at least 2 gifts to start":"Craft!"}</button>
+        </div>
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); }}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } if(m==="Mines"){ setMines(null); setView("mines"); } if(m==="Upgrade") loadUpgrade(); if(m==="Plinko"){ setPlRes(null); setPlStep(-1); setView("plinko"); } if(m==="Spins") loadSpins(); if(m==="Crafts") loadCrafts(); }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>

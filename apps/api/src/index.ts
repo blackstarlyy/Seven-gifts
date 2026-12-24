@@ -691,5 +691,77 @@ app.post("/games/spins", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+const CRAFT_MODES: Record<string, { min: number; cap: number }> = {
+  safe:   { min: 2,  cap: 2 },
+  normal: { min: 5,  cap: 8 },
+  risky:  { min: 15, cap: 100 },
+};
+
+function craftMult(mode: string): number {
+  const u = crypto.randomInt(0, 10000) / 10000;
+  if (mode === "safe")   return u < 0.5 ? 0.5 + u : 1.0 + (u - 0.5) * 2;        // 0.5 - 2.0
+  if (mode === "normal") return u < 0.6 ? 0.2 + u * 1.33 : u < 0.9 ? 1 + (u - 0.6) * 6.7 : 3 + (u - 0.9) * 50; // 0.2 - 8
+  return u < 0.7 ? 0.05 + u * 1.36 : u < 0.95 ? 1 + (u - 0.7) * 36 : 10 + (u - 0.95) * 1800; // 0.05 - 100
+}
+
+app.post("/games/crafts", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const ids = ((req.body as any)?.inventory_ids ?? []).map(Number);
+  const mode = String((req.body as any)?.mode ?? "normal");
+  if (!CRAFT_MODES[mode]) return reply.code(400).send({ error: { code: "BAD_MODE" } });
+  if (ids.length < 2 || ids.length > 10 || new Set(ids).size !== ids.length || ids.some((x: number) => !x))
+    return reply.code(400).send({ error: { code: "NEED_2_TO_10_ITEMS" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const src = await client.query(
+      `SELECT i.id, g.name, g.floor_price_nano FROM inventory i
+       JOIN gifts g ON g.id=i.gift_id
+       WHERE i.id = ANY($1) AND i.user_id=$2 AND i.status='owned' FOR UPDATE OF i`,
+      [ids, payload.sub]);
+    if (src.rows.length !== ids.length) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "ITEMS_NOT_OWNED" } });
+    }
+    const total = src.rows.reduce((a: number, r: any) => a + Number(r.floor_price_nano), 0);
+    if (total < CRAFT_MODES[mode].min * 1e9) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "BELOW_MIN", min: CRAFT_MODES[mode].min } });
+    }
+    const mult = Math.min(craftMult(mode), CRAFT_MODES[mode].cap);
+    const targetValue = total * mult;
+    const gifts = await client.query(
+      "SELECT id, name, floor_price_nano FROM gifts ORDER BY floor_price_nano");
+    let best = gifts.rows[0];
+    for (const g of gifts.rows)
+      if (Number(g.floor_price_nano) <= targetValue) best = g;
+    const remainder = Math.max(0, Math.round(targetValue - Number(best.floor_price_nano)));
+    await client.query("UPDATE inventory SET status='crafted' WHERE id = ANY($1)", [ids]);
+    const ins = await client.query(
+      "INSERT INTO inventory (user_id,gift_id,source,acquired_price_nano) VALUES ($1,$2,'craft',$3) RETURNING id",
+      [payload.sub, best.id, Math.round(total).toString()]);
+    let balance = null;
+    if (remainder > 0) {
+      const upd = await client.query(
+        "UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+        [remainder.toString(), payload.sub]);
+      balance = upd.rows[0].balance_nano;
+    }
+    await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,payout_nano,detail) VALUES ($1,'crafts',$2,$3,$4)",
+      [payload.sub, Math.round(total).toString(),
+       (Number(best.floor_price_nano) + remainder).toString(),
+       JSON.stringify({ mode, items: src.rows.map((r: any) => r.name), mult, result: best.name, remainder })]);
+    await client.query("COMMIT");
+    return { mode, mult, total_nano: Math.round(total).toString(),
+             result: { id: ins.rows[0].id, name: best.name, floor_price_nano: best.floor_price_nano },
+             remainder_nano: remainder.toString(), balance_nano: balance,
+             burned: src.rows.map((r: any) => r.name) };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
