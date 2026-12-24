@@ -29,21 +29,29 @@ const slugify = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-
 
 async function ensureCatalogGift(g) {
   if (g.className === "StarGiftUnique") {
-    const slug = slugify(g.title);
+    const slug = slugify(g.slug);
+    let imageUrl = null;
+    try {
+      const model = g.attributes.find(a => a.className === "StarGiftAttributeModel");
+      const buf = await client.downloadMedia(model.document, { thumb: "m" });
+      if (buf) { fs.writeFileSync("/gifts-img/" + slug + ".jpg", buf); imageUrl = "/gifts/" + slug + ".jpg"; }
+    } catch (e) { console.log("UNIQUE_IMG_ERR", slug, e.message); }
     const r = await db.query(
-      `insert into gifts (slug, name, is_unique) values ($1,$2,true)
-       on conflict (slug) do update set name=excluded.name returning id, floor_price_nano`,
-      [slug, g.title]);
+      `insert into gifts (slug, name, is_unique, image_url) values ($1,$2,true,$3)
+       on conflict (slug) do update set name=excluded.name, image_url=coalesce(excluded.image_url, gifts.image_url)
+       returning id, floor_price_nano`,
+      [slug, g.title + " #" + g.num, imageUrl]);
     return r.rows[0];
   }
   const stars = Number(g.stars || 0);
-  const floorNano = BigInt(Math.round(stars * 2e7)); // 50 Stars = 1 GRAM
+  const floorNano = BigInt(Math.round(stars * 2e7));
   const r = await db.query(
-    `insert into gifts (slug, name, tg_gift_id, stars_price, floor_price_nano)
-     values ($1,$2,$3,$4,$5)
+    `insert into gifts (slug, name, tg_gift_id, stars_price, floor_price_nano, image_url)
+     values ($1,$2,$3,$4,$5,$6)
      on conflict (tg_gift_id) do update set stars_price=excluded.stars_price
      returning id, floor_price_nano`,
-    ["tg-" + g.id.toString(), "Gift " + stars + " Stars", g.id.toString(), stars, floorNano.toString()]);
+    ["tg-" + g.id.toString(), "Gift " + stars + " Stars", g.id.toString(), stars, floorNano.toString(),
+     "/gifts/" + g.id.toString() + ".jpg"]);
   return r.rows[0];
 }
 
