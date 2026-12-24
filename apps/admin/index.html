@@ -4,11 +4,12 @@
 <style>
 body{font-family:system-ui;background:#0d1020;color:#e8eaf6;margin:0;padding:16px}
 h1{font-size:20px} h2{font-size:16px;margin:24px 0 8px;color:#ffb347}
-.card{background:#171b33;border-radius:12px;padding:12px;margin:8px 0}
-table{width:100%;border-collapse:collapse;font-size:13px}
-td,th{padding:6px 4px;border-bottom:1px solid #262c4d;text-align:left;word-break:break-all}
-button{background:#ff9f2e;border:0;border-radius:8px;padding:6px 12px;font-weight:700;cursor:pointer}
-input{background:#0d1020;color:#fff;border:1px solid #333a63;border-radius:8px;padding:6px;width:90px}
+.card{background:#171b33;border-radius:12px;padding:12px;margin:8px 0;overflow-x:auto}
+table{width:100%;min-width:340px;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid #262c4d;text-align:left;vertical-align:middle}
+td small{word-break:break-all}
+button{background:#ff9f2e;border:0;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;white-space:nowrap}
+input{background:#0d1020;color:#fff;border:1px solid #333a63;border-radius:8px;padding:6px;width:70px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .stat{background:#171b33;border-radius:12px;padding:12px}.stat b{font-size:20px;display:block;color:#ffd166}
 small{color:#9aa3c7}
