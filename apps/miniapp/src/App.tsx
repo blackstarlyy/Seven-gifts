@@ -11,13 +11,15 @@ export default function App() {
   const [user, setUser] = useState<User|null>(null);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends">("home");
+  const [view, setView] = useState<"home"|"boxes"|"inventory"|"topup"|"friends"|"dice">("home");
   const [cases, setCases] = useState<any[]>([]);
   const [inv, setInv] = useState<any[]>([]);
   const [result, setResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [tonInfo, setTonInfo] = useState<any>(null);
   const [ref, setRef] = useState<any>(null);
+  const [bet, setBet] = useState(1);
+  const [diceRes, setDiceRes] = useState<any>(null);
   const token = () => localStorage.getItem("sg_token") ?? "";
   async function loadCases(){ const r=await fetch(API+"/cases"); const d=await r.json(); setCases(d.cases); setView("boxes"); }
   async function loadInv(){ const r=await fetch(API+"/inventory",{headers:{Authorization:"Bearer "+token()}}); const d=await r.json(); setInv(d.inventory??[]); setView("inventory"); }
@@ -42,6 +44,16 @@ export default function App() {
     setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
     setInv(list=>list.filter(i=>i.id!==id));
     alert("Sold "+d.gift+" for "+(Number(d.sold_nano)/1e9)+" GRAM");
+  }
+  async function playDice(pick:string){
+    setBusy(true); setDiceRes(null);
+    const r=await fetch(API+"/games/dice",{method:"POST",
+      headers:{Authorization:"Bearer "+token(),"Content-Type":"application/json"},
+      body:JSON.stringify({bet,pick})});
+    const d=await r.json(); setBusy(false);
+    if(!r.ok){ setDiceRes({error:d?.error?.code??"ERROR"}); return; }
+    setDiceRes(d);
+    setWallets(w=>w.map(x=>x.currency==="GRAM"?{...x,balance_nano:d.balance_nano}:x));
   }
   async function loadRef(){
     const r=await fetch(API+"/referrals",{headers:{Authorization:"Bearer "+token()}});
@@ -154,10 +166,32 @@ export default function App() {
         </div>)}
         {ref && ref.count===0 && <div className="hero">No friends yet. Share your link!</div>}
       </section>}
+      {view==="dice" && <section>
+        <button className="back" onClick={()=>setView("home")}>← Back</button>
+        <div className="hero"><h2>🎲 Dice</h2>
+          <p>{diceRes?.error ? "Error: "+diceRes.error :
+              diceRes ? (diceRes.won ? "🎉 Rolled "+diceRes.roll+" — won "+(Number(diceRes.payout_nano)/1e9)+" GRAM!"
+                                     : "💀 Rolled "+diceRes.roll+" — lost "+bet+" GRAM")
+                      : "Pick Low, High or an exact number"}</p></div>
+        <div className="case"><b>Bet: {bet} GRAM</b>
+          <div>{[0.1,0.5,1,5,10,25].map(b=>
+            <button key={b} disabled={busy} onClick={()=>setBet(b)} style={bet===b?{outline:"2px solid #fff"}:{}}>{b}</button>)}
+          </div>
+        </div>
+        <div className="case">
+          <button disabled={busy} onClick={()=>playDice("low")}>Low 1-3 · 1.94x</button>
+          <button disabled={busy} onClick={()=>playDice("high")}>High 4-6 · 1.94x</button>
+        </div>
+        <div className="case"><b>Exact number · 5.7x</b>
+          <div>{[1,2,3,4,5,6].map(n=>
+            <button key={n} disabled={busy} onClick={()=>playDice(String(n))}>{n}</button>)}
+          </div>
+        </div>
+      </section>}
       {view==="home" && <>
       <section className="hero"><h2>Open. Win. Withdraw gifts.</h2><p>Ref: {user?.ref_code}</p></section>
       <section className="grid">
-        {MODES.map(m => <button key={m} className="mode" onClick={()=>m==="Boxes"&&loadCases()}><span className="seven">7</span>{m}</button>)}
+        {MODES.map(m => <button key={m} className="mode" onClick={()=>{ if(m==="Boxes") loadCases(); if(m==="Dice"){ setDiceRes(null); setView("dice"); } }}><span className="seven">7</span>{m}</button>)}
       </section>
       </>}
       <nav><button onClick={()=>setView("home")}>Home</button><button onClick={loadInv}>Inventory</button><button onClick={loadRef}>Friends</button><button>Profile</button></nav>

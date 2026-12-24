@@ -365,5 +365,53 @@ app.get("/referrals", async (req, reply) => {
   };
 });
 
+
+app.post("/games/dice", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const betGram = Number((req.body as any)?.bet ?? 0);
+  const pick = String((req.body as any)?.pick ?? "");
+  const betNano = BigInt(Math.round(betGram * 1e9));
+  if (betNano < 10000000n || betNano > 100000000000n)
+    return reply.code(400).send({ error: { code: "BAD_BET", min: 0.01, max: 100 } });
+  const isExact = /^[1-6]$/.test(pick);
+  if (!isExact && pick !== "low" && pick !== "high")
+    return reply.code(400).send({ error: { code: "BAD_PICK" } });
+  const roll = crypto.randomInt(1, 7);
+  const won = isExact ? roll === Number(pick) : pick === "low" ? roll <= 3 : roll >= 4;
+  const mult = isExact ? 570n : 194n;
+  const payout = won ? (betNano * mult) / 100n : 0n;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const w = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]
+    );
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1+$2, version=version+1 WHERE user_id=$3 AND currency='GRAM' RETURNING balance_nano",
+      [betNano.toString(), payout.toString(), payload.sub]
+    );
+    const round = await client.query(
+      "INSERT INTO game_rounds (user_id,game,bet_nano,payout_nano,detail) VALUES ($1,'dice',$2,$3,$4) RETURNING id",
+      [payload.sub, betNano.toString(), payout.toString(), JSON.stringify({ pick, roll, won })]
+    );
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'dice_bet','round',$3)",
+      [payload.sub, (-betNano).toString(), String(round.rows[0].id)]
+    );
+    if (payout > 0n) await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'dice_win','round',$3)",
+      [payload.sub, payout.toString(), String(round.rows[0].id)]
+    );
+    await client.query("COMMIT");
+    return { roll, pick, won, bet_nano: betNano.toString(), payout_nano: payout.toString(), balance_nano: String(upd.rows[0].balance_nano) };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
