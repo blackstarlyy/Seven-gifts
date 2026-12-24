@@ -897,5 +897,113 @@ app.post("/games/rocket/cashout", async (req, reply) => {
   finally { client.release(); }
 });
 
+
+// ---------- PvP duels ----------
+app.get("/games/pvp/duels", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const open = await pool.query(
+    `SELECT d.id, d.bet_nano, d.creator_id, u.first_name, u.username
+     FROM pvp_duels d JOIN users u ON u.id=d.creator_id
+     WHERE d.status='open' ORDER BY d.created_at DESC LIMIT 30`);
+  const mine = await pool.query(
+    `SELECT d.id, d.bet_nano, d.winner_id,
+            uc.first_name AS creator_name, uo.first_name AS opponent_name
+     FROM pvp_duels d
+     JOIN users uc ON uc.id=d.creator_id
+     LEFT JOIN users uo ON uo.id=d.opponent_id
+     WHERE (d.creator_id=$1 OR d.opponent_id=$1) AND d.status='finished'
+     ORDER BY d.finished_at DESC LIMIT 10`, [payload.sub]);
+  return {
+    duels: open.rows.map(d => ({ ...d, mine: Number(d.creator_id) === payload.sub })),
+    history: mine.rows.map(d => ({ ...d, won: Number(d.winner_id) === payload.sub })),
+  };
+});
+
+app.post("/games/pvp/create", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const betNano = BigInt(Math.round(Number((req.body as any)?.bet ?? 0) * 1e9));
+  if (betNano < 100000000n || betNano > 500000000000n)
+    return reply.code(400).send({ error: { code: "BAD_BET", min: 0.1, max: 500 } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const w = await client.query(
+      "SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]);
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    const upd = await client.query(
+      "UPDATE wallets SET balance_nano=balance_nano-$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano",
+      [betNano.toString(), payload.sub]);
+    const duel = await client.query(
+      "INSERT INTO pvp_duels (creator_id,bet_nano) VALUES ($1,$2) RETURNING id",
+      [payload.sub, betNano.toString()]);
+    await client.query(
+      "INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'pvp_bet','duel',$3)",
+      [payload.sub, (-betNano).toString(), String(duel.rows[0].id)]);
+    await client.query("COMMIT");
+    return { duel_id: duel.rows[0].id, balance_nano: upd.rows[0].balance_nano };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
+app.post("/games/pvp/:id/join", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const d = await client.query("SELECT * FROM pvp_duels WHERE id=$1 FOR UPDATE", [(req.params as any).id]);
+    const duel = d.rows[0];
+    if (!duel || duel.status !== "open" || Number(duel.creator_id) === payload.sub) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "DUEL_NOT_OPEN" } });
+    }
+    const betNano = BigInt(duel.bet_nano);
+    const w = await client.query("SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM' FOR UPDATE", [payload.sub]);
+    if (BigInt(w.rows[0].balance_nano) < betNano) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "INSUFFICIENT_BALANCE" } });
+    }
+    await client.query("UPDATE wallets SET balance_nano=balance_nano-$1, version=version+1 WHERE user_id=$2 AND currency='GRAM'", [betNano.toString(), payload.sub]);
+    await client.query("INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'pvp_bet','duel',$3)", [payload.sub, (-betNano).toString(), String(duel.id)]);
+    const winnerId = crypto.randomInt(0, 2) === 0 ? Number(duel.creator_id) : payload.sub;
+    const payout = (betNano * 2n * 95n) / 100n;
+    await client.query("UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM'", [payout.toString(), winnerId]);
+    await client.query("INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'pvp_win','duel',$3)", [winnerId, payout.toString(), String(duel.id)]);
+    await client.query("UPDATE pvp_duels SET opponent_id=$1, winner_id=$2, status='finished', finished_at=now() WHERE id=$3", [payload.sub, winnerId, duel.id]);
+    const names = await client.query("SELECT id, first_name FROM users WHERE id IN ($1,$2)", [duel.creator_id, payload.sub]);
+    const bal = await client.query("SELECT balance_nano FROM wallets WHERE user_id=$1 AND currency='GRAM'", [payload.sub]);
+    await client.query("COMMIT");
+    return { won: winnerId === payload.sub, payout_nano: payout.toString(),
+      winner_name: names.rows.find((n: any) => Number(n.id) === winnerId)?.first_name ?? "Player",
+      balance_nano: bal.rows[0].balance_nano };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
+app.post("/games/pvp/:id/cancel", async (req, reply) => {
+  const payload = requireUser(req);
+  if (!payload) return reply.code(401).send({ error: { code: "UNAUTHORIZED" } });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const d = await client.query("SELECT * FROM pvp_duels WHERE id=$1 FOR UPDATE", [(req.params as any).id]);
+    if (!d.rows[0] || d.rows[0].status !== "open" || Number(d.rows[0].creator_id) !== payload.sub) {
+      await client.query("ROLLBACK");
+      return reply.code(400).send({ error: { code: "CANNOT_CANCEL" } });
+    }
+    const upd = await client.query("UPDATE wallets SET balance_nano=balance_nano+$1, version=version+1 WHERE user_id=$2 AND currency='GRAM' RETURNING balance_nano", [d.rows[0].bet_nano, payload.sub]);
+    await client.query("INSERT INTO ledger (user_id,currency,amount_nano,type,ref_type,ref_id) VALUES ($1,'GRAM',$2,'pvp_refund','duel',$3)", [payload.sub, d.rows[0].bet_nano, String(d.rows[0].id)]);
+    await client.query("UPDATE pvp_duels SET status='cancelled', finished_at=now() WHERE id=$1", [d.rows[0].id]);
+    await client.query("COMMIT");
+    return { ok: true, balance_nano: upd.rows[0].balance_nano };
+  } catch (e) { await client.query("ROLLBACK"); throw e; }
+  finally { client.release(); }
+});
+
 const port = Number(process.env.PORT ?? 3001);
 await app.listen({ port, host: "0.0.0.0" });
