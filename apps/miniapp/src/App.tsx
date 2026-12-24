@@ -457,6 +457,9 @@ export default function App() {
           {!mines.over && mines.opened.length>0 &&
             <button disabled={busy} onClick={cashoutMines}>Cash out {mines.cashout?.toFixed(2)} GRAM</button>}
         </div>}
+        <p style={{textAlign:"center",opacity:.55,fontSize:12,marginTop:14}}>
+          Gift data by <a href="https://t.me/GiftChanges" target="_blank" rel="noreferrer" style={{color:"inherit"}}>@GiftChanges</a>
+        </p>
       </section>}
       {view==="upgrade" && <section>
         <button className="back" onClick={()=>setView("home")}>← Back</button>
