@@ -153,6 +153,12 @@ async function syncNames() {
       where id in (select gift_id from case_items)
         and tg_gift_id is not null and name not like '%Gift % Stars'`);
     console.log("GIFTS_ACTIVATED", ga.rowCount);
+    const rr = await db.query(`update gifts set rarity=case
+      when stars_price<=50 then 'common' when stars_price<=150 then 'rare'
+      when stars_price<=500 then 'epic' when stars_price<=2500 then 'legendary'
+      else 'mythic' end
+      where tg_gift_id is not null and stars_price is not null`);
+    console.log("RARITY_SYNCED", rr.rowCount);
   } catch (e) { console.log("NAMES_ERROR", e.message); }
 }
 async function syncCatalog() {
